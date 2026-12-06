@@ -8,6 +8,7 @@ use Architex\Http\UploadedFile;
 use Architex\Platform\Audit\AuditService;
 use Architex\Platform\Identity\Identifier;
 use finfo;
+use Architex\Platform\Authorization\ProjectAccessPolicy;
 use PDO;
 use Throwable;
 
@@ -41,7 +42,7 @@ final readonly class FileService
         }
         $authorised = $this->pdo->prepare("SELECT 1 FROM projects p JOIN organisation_memberships m ON m.organisation_id=p.organisation_id AND m.user_id=UNHEX(:user) AND m.status='active' WHERE p.id=UNHEX(:project) AND p.organisation_id=UNHEX(:organisation)");
         $authorised->execute(['user'=>$userId,'project'=>$projectId,'organisation'=>$organisationId]);
-        if ((int)$authorised->fetchColumn() !== 1) {
+        if ((int)$authorised->fetchColumn() !== 1 || !(new ProjectAccessPolicy($this->pdo))->allows($organisationId, $projectId, $userId)) {
             throw new FileException('not_found', 'Project not found.');
         }
         $mime = (new finfo(FILEINFO_MIME_TYPE))->file($upload->temporaryPath);
@@ -88,10 +89,10 @@ final readonly class FileService
         Identifier::binary($organisationId);
         Identifier::binary($userId);
         Identifier::binary($fileId);
-        $statement = $this->pdo->prepare("SELECT f.original_name,f.storage_name,f.mime_type,f.byte_size,f.sha256 FROM stored_files f JOIN organisation_memberships m ON m.organisation_id=f.organisation_id AND m.user_id=UNHEX(:user) AND m.status='active' WHERE f.id=UNHEX(:file) AND f.organisation_id=UNHEX(:organisation) AND f.status='active'");
+        $statement = $this->pdo->prepare("SELECT LOWER(HEX(f.project_id)) project_id,f.original_name,f.storage_name,f.mime_type,f.byte_size,f.sha256 FROM stored_files f JOIN organisation_memberships m ON m.organisation_id=f.organisation_id AND m.user_id=UNHEX(:user) AND m.status='active' WHERE f.id=UNHEX(:file) AND f.organisation_id=UNHEX(:organisation) AND f.status='active'");
         $statement->execute(['user'=>$userId,'file'=>$fileId,'organisation'=>$organisationId]);
         $row = $statement->fetch(PDO::FETCH_ASSOC);
-        if (!is_array($row)) {
+        if (!is_array($row) || !(new ProjectAccessPolicy($this->pdo))->allows($organisationId, (string)$row['project_id'], $userId)) {
             throw new FileException('not_found', 'File not found.');
         }
         $path = $this->storage->path($organisationId, (string)$row['storage_name']);

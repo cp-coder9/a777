@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Architex\Tests\Integration\Trust;
 
+use Architex\Platform\Authorization\PlatformAuthority;
+use Architex\Platform\Authorization\PlatformAuthorityException;
 use Architex\Platform\Identity\Identifier;
 use Architex\Platform\Trust\TrustException;
 use Architex\Platform\Trust\VerificationService;
@@ -129,6 +131,79 @@ final class ProfessionalVerificationTest extends MariaDbTestCase
             'decision' => 'manually_reviewed',
             'note' => 'Must not cross tenant boundary.',
         ]);
+    }
+
+    public function testTenantAdminCannotSelfAssertExternalVerificationButAPlatformVerifierCan(): void
+    {
+        [$organisationId, $ownerId] = $this->seedTenant('trust-arc3');
+        $adminId = $this->seedMember($organisationId, 'trust-arc3-admin', 'admin');
+        $verifierId = $this->seedMember($organisationId, 'trust-arc3-verifier', 'admin');
+        $governorId = $this->seedMember($organisationId, 'trust-arc3-governor', 'member');
+        $service = new VerificationService($this->pdo);
+        $authority = new PlatformAuthority($this->pdo);
+        $verification = $this->submitRegistration($service, $organisationId, $ownerId);
+        $external = ['decision' => 'externally_verified', 'provider' => 'Made Up Registry', 'providerReference' => 'FAKE-1', 'note' => 'Typed by a tenant admin.'];
+
+        // CORE-TRUST-01 done-when: a tenant admin cannot set "externally verified" with made-up provider details.
+        $this->expectTrustReason('external_verifier_required', fn() => $service->review($organisationId, $adminId, $verification['id'], $external));
+        self::assertSame('document_uploaded', $this->pdo->query('SELECT grade FROM verification_records')->fetchColumn());
+        // Tenant internal review still works.
+        self::assertSame('manually_reviewed', $service->review($organisationId, $adminId, $verification['id'], ['decision' => 'manually_reviewed', 'note' => 'Document inspected.'])['grade']);
+
+        // A tenant admin cannot grant themselves verifier authority; a platform governor can assign one.
+        $this->expectPlatformReason('platform_authority_grant_forbidden', fn() => $authority->grant($adminId, $adminId, 'trust_verifier', null, $organisationId, 'Self grant.'));
+        $authority->bootstrapFirstGovernor($governorId, 'Platform operator bootstrap.');
+        $authority->grant($governorId, $verifierId, 'trust_verifier', null, $organisationId, 'Independent verifier for this tenant.');
+        $verified = $service->review($organisationId, $verifierId, $verification['id'], ['decision' => 'externally_verified', 'provider' => 'SACAP register', 'providerReference' => 'PR-12345', 'note' => 'Checked on the SACAP public register.']);
+        self::assertSame('externally_verified', $verified['grade']);
+        // The tenant admin cannot then downgrade or overwrite the independent decision.
+        $this->expectTrustReason('external_verifier_required', fn() => $service->review($organisationId, $adminId, $verification['id'], ['decision' => 'manually_reviewed', 'note' => 'Overwrite attempt.']));
+        self::assertSame('externally_verified', $service->searchDirectory('architect', 'Gauteng')[0]['verificationGrade']);
+    }
+
+    public function testRevocationRemovesThePublicBadgeAtOnceAndIsAudited(): void
+    {
+        [$organisationId, $ownerId] = $this->seedTenant('trust-revoke');
+        $adminId = $this->seedMember($organisationId, 'trust-revoke-admin', 'admin');
+        $memberId = $this->seedMember($organisationId, 'trust-revoke-member', 'member');
+        $service = new VerificationService($this->pdo);
+        $verification = $this->submitRegistration($service, $organisationId, $ownerId);
+        $service->review($organisationId, $adminId, $verification['id'], ['decision' => 'manually_reviewed', 'note' => 'Document inspected.']);
+        self::assertSame('manually_reviewed', $service->searchDirectory('architect', 'Gauteng')[0]['verificationGrade']);
+
+        $this->expectTrustReason('review_permission_denied', fn() => $service->revoke($organisationId, $memberId, $verification['id'], ['reason' => 'Not allowed.', 'humanConfirmed' => true]));
+        $this->expectTrustReason('revoke_reason_required', fn() => $service->revoke($organisationId, $adminId, $verification['id'], ['reason' => ' ', 'humanConfirmed' => true]));
+        $this->expectTrustReason('human_confirmation_required', fn() => $service->revoke($organisationId, $adminId, $verification['id'], ['reason' => 'Registration lapsed.']));
+        $revoked = $service->revoke($organisationId, $adminId, $verification['id'], ['reason' => 'Registration lapsed.', 'humanConfirmed' => true]);
+        self::assertSame('revoked', $revoked['grade']);
+        self::assertSame('manually_reviewed', $revoked['previousGrade']);
+        self::assertNull($service->searchDirectory('architect', 'Gauteng')[0]['verificationGrade']);
+        self::assertSame('revoked', $service->listForUser($organisationId, $ownerId)[0]['effectiveGrade']);
+        self::assertSame(1, (int) $this->pdo->query("SELECT COUNT(*) FROM verification_reviews WHERE decision='revoked'")->fetchColumn());
+        self::assertSame(1, (int) $this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE action='verification.revoked'")->fetchColumn());
+        $this->expectTrustReason('verification_revoked', fn() => $service->review($organisationId, $adminId, $verification['id'], ['decision' => 'manually_reviewed', 'note' => 'Re-approve attempt.']));
+        $this->expectTrustReason('verification_revoked', fn() => $service->revoke($organisationId, $adminId, $verification['id'], ['reason' => 'Again.', 'humanConfirmed' => true]));
+    }
+
+    /** @return array<string,mixed> */
+    private function submitRegistration(VerificationService $service, string $organisationId, string $ownerId): array
+    {
+        $service->saveProfile($organisationId, $ownerId, ['displayName' => 'Example Architects', 'profession' => 'architect', 'bio' => 'Public practice profile.', 'serviceAreas' => ['Gauteng'], 'directoryVisible' => true]);
+        return $service->submit($organisationId, $ownerId, [
+            'kind' => 'professional_registration', 'registrationBody' => 'SACAP', 'registrationNumber' => 'PR-12345', 'grade' => 'document_uploaded',
+            'evidenceFileId' => $this->seedEvidenceFile($organisationId, $ownerId), 'consentGiven' => true,
+            'purpose' => 'Professional directory verification', 'retentionUntil' => '2031-08-27', 'expiresOn' => '2030-12-31',
+        ]);
+    }
+
+    private function expectTrustReason(string $reason, callable $callback): void
+    {
+        try { $callback(); self::fail('Expected ' . $reason); } catch (TrustException $exception) { self::assertSame($reason, $exception->reason); }
+    }
+
+    private function expectPlatformReason(string $reason, callable $callback): void
+    {
+        try { $callback(); self::fail('Expected ' . $reason); } catch (PlatformAuthorityException $exception) { self::assertSame($reason, $exception->reason); }
     }
 
     /** @return array{string,string} */

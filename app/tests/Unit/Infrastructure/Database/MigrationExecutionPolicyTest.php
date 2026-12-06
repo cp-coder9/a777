@@ -26,6 +26,15 @@ final class MigrationExecutionPolicyTest extends TestCase
     }
 
     /** @param list<string> $statements */
+    public function testDdlModeAllowsTheExactIndependentVerificationUpgradeOnly(): void
+    {
+        $statements = array_values(array_filter(array_map('trim', explode(';', (string) preg_replace('/^--.*$/m', '', (string) file_get_contents(dirname(__DIR__, 4) . '/database/migrations/0072_independent_verification.sql')))), fn(string $s): bool => str_contains($s, 'ALTER TABLE')));
+        self::assertCount(4, $statements);
+        self::assertFalse((new MigrationExecutionPolicy())->isTransactional('ddl', $statements));
+        $this->expectException(\RuntimeException::class);
+        (new MigrationExecutionPolicy())->isTransactional('ddl', ["ALTER TABLE verification_records MODIFY grade ENUM('self_declared') NOT NULL"]);
+    }
+
     public function testDdlModeAllowsOnlyTheExactToolboxPdfStorageUpgrade(): void
     {
         self::assertFalse((new MigrationExecutionPolicy())->isTransactional('ddl', [
