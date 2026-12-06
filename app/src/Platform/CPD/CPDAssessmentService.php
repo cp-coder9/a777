@@ -6,6 +6,7 @@ namespace Architex\Platform\CPD;
 
 use Architex\Infrastructure\AI\NvidiaNemotronException;
 use Architex\Infrastructure\AI\WingmanModel;
+use Architex\Platform\Authorization\PlatformAuthority;
 use Architex\Platform\Identity\Identifier;
 use DateTimeImmutable;
 use JsonException;
@@ -16,6 +17,9 @@ final class CPDAssessmentService
 {
     private const BODIES = ['SACAP','ECSA','SACQSP','SACPCMP','SACPLAN','SACLAP','SAGC','SACPVP'];
     private const GOVERNORS = ['owner','admin'];
+    /** ARC-1: roles a tenant owner/admin may hand out. Accreditation and platform authority come from platform grants only. */
+    private const TENANT_ASSIGNABLE = ['learner','content_creator','cpd_reviewer'];
+    private const PLATFORM_ONLY = ['accreditation_partner','platform_admin'];
     private const ROLE_BODY_MAPPINGS = [
         'architectural_professional' => ['label'=>'Architectural professional','professionalBody'=>'SACAP','registrationCategoryExamples'=>['Professional Architect','Professional Senior Architectural Technologist','Professional Architectural Technologist','Professional Architectural Draughtsperson'],'defaultApprovedCategory'=>'category_1_developmental_activity','workflowImplication'=>'Use SACAP body-specific cycle and category evidence.','aliases'=>['architect','architectural professional']],
         'structural_engineer' => ['label'=>'Structural engineer','professionalBody'=>'ECSA','registrationCategoryExamples'=>['Professional Engineer','Professional Engineering Technologist','Professional Certificated Engineer','Professional Engineering Technician'],'defaultApprovedCategory'=>'engineering_category_1_developmental_activity','workflowImplication'=>'Use ECSA engineering CPD workflow and verified provider evidence.','aliases'=>['structural engineer']],
@@ -32,7 +36,12 @@ final class CPDAssessmentService
         'other_built_environment_professional' => ['label'=>'Other built-environment professional','professionalBody'=>null,'registrationCategoryExamples'=>[],'defaultApprovedCategory'=>'body_specific_category_to_be_confirmed','workflowImplication'=>'Select the applicable body manually and confirm its current rules before CPD claims are issued.','aliases'=>['other built environment professional','other'],'manualBodyConfirmationRequired'=>true],
     ];
 
-    public function __construct(private readonly PDO $pdo, private readonly ?WingmanModel $assessmentModel = null) {}
+    private readonly PlatformAuthority $authority;
+
+    public function __construct(private readonly PDO $pdo, private readonly ?WingmanModel $assessmentModel = null, ?PlatformAuthority $authority = null)
+    {
+        $this->authority = $authority ?? new PlatformAuthority($pdo);
+    }
 
     /** @return list<array<string,mixed>> */
     public function professionalBodyRules(): array
@@ -73,10 +82,14 @@ final class CPDAssessmentService
         $start=$this->date($input['cycleStart']??null,'cpd_cycle_start_invalid');
         $end=$this->date($input['cycleEnd']??null,'cpd_cycle_end_invalid');
         if ($end < $start) throw new CPDAssessmentException('cpd_cycle_dates_invalid');
-        $participation=$this->choice($input['participationRole']??'learner',['learner','content_creator','cpd_reviewer','accreditation_partner','platform_admin'],'cpd_participation_role_invalid');
+        $participation=$this->choice($input['participationRole']??'learner',['learner','content_creator','cpd_reviewer','accreditation_partner','platform_admin','tenant_admin'],'cpd_participation_role_invalid');
         $existing=$this->pdo->prepare('SELECT LOWER(HEX(id)) id,participation_role FROM cpd_professional_profiles WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u)');
         $existing->execute(['o'=>$organisationId,'u'=>$userId]);$existingRow=$existing->fetch();$id=is_array($existingRow)?$existingRow['id']:Identifier::generate();
-        if(!in_array($role,self::GOVERNORS,true)&&$participation!=='learner'&&(!is_array($existingRow)||$existingRow['participation_role']!==$participation))throw new CPDAssessmentException('cpd_profile_role_forbidden');
+        // 'tenant_admin' is the derived role of an owner/admin, never stored: keep whatever was stored before.
+        if($participation==='tenant_admin')$participation=is_array($existingRow)?(string)$existingRow['participation_role']:'learner';
+        $unchanged=is_array($existingRow)&&$existingRow['participation_role']===$participation;
+        if(in_array($participation,self::PLATFORM_ONLY,true)&&!$unchanged)throw new CPDAssessmentException('cpd_platform_role_forbidden');
+        if(!in_array($role,self::GOVERNORS,true)&&$participation!=='learner'&&!$unchanged)throw new CPDAssessmentException('cpd_profile_role_forbidden');
         $this->pdo->prepare("INSERT INTO cpd_professional_profiles(id,organisation_id,user_id,full_name,profession,professional_body,registration_number,registration_category,cycle_start,cycle_end,participation_role,popia_consent_at,status) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:u),:name,:profession,:body,:number,:category,:start,:end,:participation,UTC_TIMESTAMP(6),'active') ON DUPLICATE KEY UPDATE full_name=VALUES(full_name),profession=VALUES(profession),professional_body=VALUES(professional_body),registration_number=VALUES(registration_number),registration_category=VALUES(registration_category),cycle_start=VALUES(cycle_start),cycle_end=VALUES(cycle_end),participation_role=VALUES(participation_role),popia_consent_at=VALUES(popia_consent_at),status='active'")->execute(['id'=>$id,'o'=>$organisationId,'u'=>$userId,'name'=>$fullName,'profession'=>$profession,'body'=>$body,'number'=>$number,'category'=>$category,'start'=>$start,'end'=>$end,'participation'=>$participation]);
         $this->audit($organisationId,$userId,'cpd.profile_saved','professional_profile',$id,['professionalRole'=>$profession,'professionalBody'=>$body,'manualBodyConfirmation'=>($roleMapping['manualBodyConfirmationRequired']??false)===true,'participationRole'=>$participation]);
         return $this->profile($organisationId,$userId);
@@ -88,6 +101,7 @@ final class CPDAssessmentService
         $this->requireCapability($organisationId,$actorUserId,$actorRole,'roles.assign','cpd_role_assignment_forbidden');
         $this->confirmed($input);$targetUserId=$this->id($targetUserId,'cpd_profile_not_found');
         $participation=$this->choice($input['participationRole']??null,['learner','content_creator','cpd_reviewer','accreditation_partner','platform_admin'],'cpd_participation_role_invalid');
+        if(!in_array($participation,self::TENANT_ASSIGNABLE,true))throw new CPDAssessmentException('cpd_platform_role_forbidden');
         $reason=$this->text($input['reason']??null,2000,'cpd_role_assignment_reason_required');
         $profile=$this->profileRow($organisationId,$targetUserId);
         $this->pdo->prepare('UPDATE cpd_professional_profiles SET participation_role=:participation WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u)')->execute(['participation'=>$participation,'o'=>$organisationId,'u'=>$targetUserId]);
@@ -173,7 +187,10 @@ final class CPDAssessmentService
     /** @param array<string,mixed> $input @return array<string,mixed> */
     public function decideAccreditation(string$o,string$u,string$role,string$id,array$input):array
     {
-        $this->requireCapability($o,$u,$role,'accreditation.decide','cpd_accreditation_decision_forbidden');$this->confirmed($input);$row=$this->accreditationRow($o,$id);
+        $id=$this->id($id,'cpd_accreditation_not_found');$row=$this->accreditationRow($o,$id);
+        $this->requireAccreditationAuthority($o,$u,(string)$row['professional_body'],'cpd_accreditation_decision_forbidden');
+        if(bin2hex((string)$row['submitted_by'])===strtolower($u))throw new CPDAssessmentException('cpd_accreditation_self_decision_forbidden');
+        $this->confirmed($input);
         if(!in_array($row['status'],['submitted','under_review'],true))throw new CPDAssessmentException('cpd_accreditation_state_invalid');
         $decision=$this->choice($input['decision']??null,['accredited','changes_required','rejected'],'cpd_accreditation_decision_invalid');$reason=$this->text($input['reason']??null,2000,'cpd_review_reason_required');
         $approvedCategory=$decision==='accredited'?$this->text($input['approvedCategory']??null,160,'cpd_approved_category_required'):null;
@@ -188,7 +205,8 @@ final class CPDAssessmentService
     /** @param array<string,mixed> $input @return array<string,mixed> */
     public function publishCourse(string$o,string$u,string$role,string$applicationId,array$input):array
     {
-        $this->requireCapability($o,$u,$role,'course.publish','cpd_course_publish_forbidden');$this->confirmed($input);$application=$this->accreditationRow($o,$applicationId);
+        $applicationId=$this->id($applicationId,'cpd_accreditation_not_found');$application=$this->accreditationRow($o,$applicationId);
+        $this->requireAccreditationAuthority($o,$u,(string)$application['professional_body'],'cpd_course_publish_forbidden');$this->confirmed($input);
         if($application['status']!=='accredited'||$application['approved_credits']===null||$application['accreditation_reference']===null)throw new CPDAssessmentException('cpd_accreditation_required');
         $existing=$this->pdo->prepare('SELECT 1 FROM cpd_courses WHERE accreditation_application_id=UNHEX(:id)');$existing->execute(['id'=>$applicationId]);if($existing->fetchColumn()!==false)throw new CPDAssessmentException('cpd_course_already_published');
         $price=$this->integer($input['priceCents']??null,0,PHP_INT_MAX,'cpd_price_invalid');$currency=$this->choice($input['currency']??'ZAR',['ZAR'],'cpd_currency_invalid');
@@ -370,6 +388,7 @@ final class CPDAssessmentService
     public function workspace(string$o,string$u,string$role):array
     {
         $this->membership($o,$u,$role);$participation=$this->participationRole($o,$u,$role);$capabilities=$this->capabilities($participation);$governor=$capabilities['canManageCommercial'];
+        $accreditationBodies=$this->authority->accreditationBodies(strtolower($u),strtolower($o));$capabilities['canDecideAccreditation']=$accreditationBodies!==[];$capabilities['canPublishCourses']=$accreditationBodies!==[];
         $courses=$this->all('SELECT *,LOWER(HEX(id)) id FROM cpd_courses WHERE organisation_id=UNHEX(:o) ORDER BY created_at DESC',['o'=>$o]);
         $records=$this->all('SELECT r.*,LOWER(HEX(r.id)) id,LOWER(HEX(r.certificate_id)) certificate_id,c.verification_code FROM cpd_professional_records r JOIN cpd_certificates c ON c.id=r.certificate_id WHERE r.organisation_id=UNHEX(:o) AND r.learner_user_id=UNHEX(:u) ORDER BY r.completed_on DESC',['o'=>$o,'u'=>$u],['rule_snapshot']);
         $contents=$this->all('SELECT *,LOWER(HEX(id)) id FROM cpd_content_items WHERE organisation_id=UNHEX(:o) ORDER BY created_at DESC',['o'=>$o],['learning_outcomes','target_bodies']);
@@ -387,7 +406,7 @@ final class CPDAssessmentService
         unset($reviewAttempt);
         $analytics=$this->workspaceAnalytics($o,$u,$participation);
         $participants=$capabilities['canAssignRoles']?$this->all("SELECT p.*,LOWER(HEX(p.id)) id,LOWER(HEX(p.user_id)) user_id,u.email FROM cpd_professional_profiles p JOIN users u ON u.id=p.user_id WHERE p.organisation_id=UNHEX(:o) ORDER BY p.full_name",['o'=>$o]):[];
-        return['professionalBodies'=>$this->professionalBodyRules(),'professionalRoleMappings'=>$this->professionalRoleMappings(),'profile'=>$this->optionalProfile($o,$u),'participationRole'=>$participation,'participants'=>$participants,'courses'=>$courses,'contentItems'=>$contents,'assessments'=>$assessments,'accreditationApplications'=>$accreditations,'entitlements'=>$entitlements,'attempts'=>$attempts,'records'=>$records,'commercialSettings'=>$this->commercialSettings($o),'analytics'=>$analytics,'capabilities'=>$capabilities,'boundaries'=>['accreditationAutomated'=>false,'estimatedCreditsAreApproved'=>false,'providerPaymentConfigured'=>false,'certificateRequiresAccreditedPassingAttempt'=>true,'aiDraftRequiresHumanReview'=>true]];
+        return['professionalBodies'=>$this->professionalBodyRules(),'professionalRoleMappings'=>$this->professionalRoleMappings(),'profile'=>$this->optionalProfile($o,$u),'participationRole'=>$participation,'platformAuthority'=>['platformGovernor'=>$this->authority->isPlatformGovernor(strtolower($u)),'accreditationBodies'=>$accreditationBodies],'participants'=>$participants,'courses'=>$courses,'contentItems'=>$contents,'assessments'=>$assessments,'accreditationApplications'=>$accreditations,'entitlements'=>$entitlements,'attempts'=>$attempts,'records'=>$records,'commercialSettings'=>$this->commercialSettings($o),'analytics'=>$analytics,'capabilities'=>$capabilities,'boundaries'=>['accreditationAutomated'=>false,'estimatedCreditsAreApproved'=>false,'providerPaymentConfigured'=>false,'certificateRequiresAccreditedPassingAttempt'=>true,'aiDraftRequiresHumanReview'=>true]];
     }
 
     /** @return array<string,mixed> */
@@ -398,7 +417,7 @@ final class CPDAssessmentService
         $result=['totalAttempts'=>$total,'totalLearners'=>(int)($metric['total_learners']??0),'passedAttempts'=>$passed,'passRatePercent'=>$total===0?0:round($passed/$total*100,2),'averageScorePercent'=>$metric['average_score_percent']===null?null:(float)$metric['average_score_percent'],'certificateIssueCount'=>0,'assessmentAnalytics'=>[],'providerAnalytics'=>[]];
         $certificateCount=$this->pdo->prepare('SELECT COUNT(*) FROM cpd_certificates WHERE organisation_id=UNHEX(:o)');$certificateCount->execute(['o'=>$organisationId]);$result['certificateIssueCount']=(int)$certificateCount->fetchColumn();
         $scope=$participation==='content_creator'?' AND content.created_by=UNHEX(:u)':'';$parameters=['o'=>$organisationId];if($scope!=='')$parameters['u']=$userId;
-        if(!in_array($participation,['content_creator','cpd_reviewer','accreditation_partner','platform_admin'],true))return$result;
+        if(!in_array($participation,['content_creator','cpd_reviewer','accreditation_partner','platform_admin','tenant_admin'],true))return$result;
         $rows=$this->all("SELECT LOWER(HEX(a.id)) assessment_id,a.title,content.provider_name,COUNT(attempt.id) attempt_count,COUNT(DISTINCT attempt.learner_user_id) unique_learners,COALESCE(SUM(attempt.passed=1),0) passed_attempts,ROUND(AVG(attempt.final_score),2) average_score_percent,COALESCE(SUM(attempt.status IN ('failed','expired')),0) unsuccessful_attempt_count,COUNT(DISTINCT certificate.id) certificate_issue_count FROM cpd_assessments a JOIN cpd_content_items content ON content.id=a.content_item_id LEFT JOIN cpd_attempts attempt ON attempt.assessment_id=a.id LEFT JOIN cpd_certificates certificate ON certificate.attempt_id=attempt.id WHERE a.organisation_id=UNHEX(:o){$scope} GROUP BY a.id,a.title,content.provider_name ORDER BY a.created_at DESC",$parameters);
         $questions=$this->all("SELECT LOWER(HEX(q.assessment_id)) assessment_id,LOWER(HEX(q.id)) question_id,q.sequence_no,q.question_type,COUNT(answer.id) response_count,COALESCE(SUM(answer.is_correct=1),0) correct_responses,COALESCE(SUM(answer.id IS NOT NULL AND answer.is_correct IS NULL),0) pending_review_count,ROUND(AVG(CASE WHEN answer.is_correct IS NULL THEN NULL ELSE answer.is_correct END)*100,2) correct_rate_percent FROM cpd_questions q JOIN cpd_assessments a ON a.id=q.assessment_id JOIN cpd_content_items content ON content.id=a.content_item_id LEFT JOIN cpd_attempt_answers answer ON answer.question_id=q.id WHERE a.organisation_id=UNHEX(:o){$scope} GROUP BY q.id,q.assessment_id,q.sequence_no,q.question_type ORDER BY q.assessment_id,q.sequence_no",$parameters);
         $performance=[];foreach($questions as$row){$responses=(int)$row['responseCount'];$rate=$row['correctRatePercent']===null?null:(float)$row['correctRatePercent'];$quality=$responses<5?'insufficient_data':($rate<40?'too_difficult':($rate>=90?'too_easy':'balanced'));$performance[$row['assessmentId']][]=['questionId'=>$row['questionId'],'sequenceNo'=>(int)$row['sequenceNo'],'questionType'=>$row['questionType'],'responseCount'=>$responses,'correctResponses'=>(int)$row['correctResponses'],'pendingReviewCount'=>(int)$row['pendingReviewCount'],'correctRatePercent'=>$rate,'qualityIndicator'=>$quality];}
@@ -495,8 +514,9 @@ final class CPDAssessmentService
         return $membership['role'];
     }
     private function requireCapability(string$o,string$u,string$role,string$capability,string$error):void{$this->membership($o,$u,$role);$participation=$this->participationRole($o,$u,$role);$map=['content.create'=>'canCreateContent','assessment.draft'=>'canDraftAssessments','assessment.review'=>'canReviewAssessments','attempt.review'=>'canReviewAttempts','accreditation.submit'=>'canSubmitAccreditation','accreditation.decide'=>'canDecideAccreditation','course.publish'=>'canPublishCourses','commercial.manage'=>'canManageCommercial','roles.assign'=>'canAssignRoles'];$key=$map[$capability]??null;if($key===null||!($this->capabilities($participation)[$key]??false))throw new CPDAssessmentException($error);}
-    private function participationRole(string$o,string$u,string$membershipRole):string{if(in_array($membershipRole,self::GOVERNORS,true))return'platform_admin';$profile=$this->optionalProfile($o,$u);return is_array($profile)&&is_string($profile['participationRole']??null)?$profile['participationRole']:'learner';}
-    /** @return array<string,bool> */ private function capabilities(string$participation):array{$admin=$participation==='platform_admin';$creator=$participation==='content_creator';$reviewer=$participation==='cpd_reviewer';$partner=$participation==='accreditation_partner';return['canLearn'=>true,'canCreateContent'=>$creator||$admin,'canDraftAssessments'=>$creator||$admin,'canReviewAssessments'=>$reviewer||$admin,'canReviewAttempts'=>$reviewer||$admin,'canSubmitAccreditation'=>$creator||$reviewer||$partner||$admin,'canDecideAccreditation'=>$partner||$admin,'canPublishCourses'=>$partner||$admin,'canManageCommercial'=>$admin,'canAssignRoles'=>$admin,'canViewAnalytics'=>$creator||$reviewer||$partner||$admin,'canReview'=>$reviewer||$partner||$admin];}
+    private function requireAccreditationAuthority(string$o,string$u,string$body,string$error):void{if(!$this->authority->canAccredit(strtolower($u),$body,strtolower($o)))throw new CPDAssessmentException($error);}
+    private function participationRole(string$o,string$u,string$membershipRole):string{if(in_array($membershipRole,self::GOVERNORS,true))return'tenant_admin';$profile=$this->optionalProfile($o,$u);return is_array($profile)&&is_string($profile['participationRole']??null)?$profile['participationRole']:'learner';}
+    /** @return array<string,bool> */ private function capabilities(string$participation):array{/* ARC-1: tenant capabilities only. Deciding accreditation and publishing courses need a platform grant (see requireAccreditationAuthority); legacy stored 'platform_admin'/'accreditation_partner' profile values confer no platform authority. */$admin=$participation==='tenant_admin';$creator=$participation==='content_creator';$reviewer=$participation==='cpd_reviewer';$partner=in_array($participation,self::PLATFORM_ONLY,true);return['canLearn'=>true,'canCreateContent'=>$creator||$admin,'canDraftAssessments'=>$creator||$admin,'canReviewAssessments'=>$reviewer||$admin,'canReviewAttempts'=>$reviewer||$admin,'canSubmitAccreditation'=>$creator||$reviewer||$partner||$admin,'canDecideAccreditation'=>false,'canPublishCourses'=>false,'canManageCommercial'=>$admin,'canAssignRoles'=>$admin,'canViewAnalytics'=>$creator||$reviewer||$partner||$admin,'canReview'=>$reviewer||$partner||$admin];}
     /** @param array<string,mixed> $context */ private function audit(string$o,string$u,string$action,string$type,string$id,array$context):void{$this->pdo->prepare('INSERT INTO cpd_audit_events(id,organisation_id,actor_user_id,action,object_type,object_id,context) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:u),:action,:type,UNHEX(:object),:context)')->execute(['id'=>Identifier::generate(),'o'=>$o,'u'=>$u,'action'=>$action,'type'=>$type,'object'=>$id,'context'=>$this->json($context)]);}
     /** @param array<string,mixed> $row @param list<string> $jsonFields @return array<string,mixed> */ private function row(array$row,array$jsonFields=[]):array{$jsonFields=array_values(array_unique([...$jsonFields,'generation_usage','risk_flags']));$out=[];foreach($row as$key=>$value){if(in_array($key,$jsonFields,true))$value=$this->decode($value);$name=preg_replace_callback('/_([a-z])/',static fn($m)=>strtoupper($m[1]),(string)$key);if(in_array($key,['generated_with_ai','requires_manual_review','is_correct','payout_enabled','signature_verified','manual_review_required','passed','consented'],true)&&$value!==null)$value=(bool)$value;if(in_array($key,['version','duration_minutes','attempt_limit','time_limit_minutes','sequence_no','attempt_number','price_cents','amount_cents'],true)&&$value!==null)$value=(int)$value;if(in_array($key,['requested_credits','approved_credits','credits_awarded'],true)&&$value!==null)$value=$this->decimalString((string)$value);if(is_string($value)&&strlen($value)===16&&($key==='id'||str_ends_with((string)$key,'_id')||str_ends_with((string)$key,'_by')))$value=bin2hex($value);$out[$name]=$value;}return$out;}
     /** @param array<string,mixed> $params @param list<string> $jsonFields @return list<array<string,mixed>> */ private function all(string$sql,array$params,array$jsonFields=[]):array{$s=$this->pdo->prepare($sql);$s->execute($params);return array_map(fn($r)=>$this->row($r,$jsonFields),$s->fetchAll());}
