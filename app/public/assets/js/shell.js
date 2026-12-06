@@ -1226,10 +1226,13 @@ Native IFC geometry interpretation is unavailable.</textarea></label></div><div 
     try {
       const session = await api.get('/session');
       api.setCsrf(session.csrfToken);
+      // ARC-4: an email link (verify / reset) wins over an existing session, otherwise the token is silently ignored.
+      const publicAccess = window.ArchitexPublicAccess;
+      if (publicAccess?.hasEmailLink?.() && await publicAccess.handleEmailLink(session.csrfToken)) { root.dataset.shellState = 'email-link'; return; }
       await hydrate(session);
     } catch (error) {
       root.dataset.shellState = error.status === 401 ? 'signed-out' : 'error';
-      if (error.status === 401) { if (window.ArchitexPublicAccess) window.ArchitexPublicAccess.showLanding(); return; }
+      if (error.status === 401) { if (window.ArchitexPublicAccess) { if (window.ArchitexPublicAccess.handleSignedOut) await window.ArchitexPublicAccess.handleSignedOut(); else window.ArchitexPublicAccess.showLanding(); } return; }
       const main = document.getElementById('main');
       if (main) main.innerHTML = '<section class="panel panel-pad"><div class="notice"><b>Workspace unavailable</b><br>Live project data could not be loaded. Retry shortly.</div></section>';
     }

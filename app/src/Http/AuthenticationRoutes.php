@@ -27,6 +27,7 @@ final readonly class AuthenticationRoutes
         }
         $router->post('/api/v1/registrations', $this->through($this->registrationLimit, $this->registration->create(...)));
         $router->post('/api/v1/registrations/verify-email', $this->registration->verifyEmail(...));
+        $router->post('/api/v1/registrations/resend-verification', $this->through($this->registrationLimit, $this->registration->resendVerification(...)));
         $router->post('/api/v1/sessions', $this->through($this->loginLimit, $this->authentication->login(...)));
         $router->delete('/api/v1/session', $this->authentication->logout(...));
         $router->get('/api/v1/session', $this->authentication->current(...));

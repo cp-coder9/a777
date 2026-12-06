@@ -164,7 +164,8 @@ final readonly class AuthenticationKernelFactory
     {
         $sessions = new SessionService($this->pdo);
         $limiter = new RateLimiter($this->pdo);
-        $registration = new RegistrationController(new RegistrationService($this->pdo, $this->registrationNotifier));
+        $registrationService = new RegistrationService($this->pdo, $this->registrationNotifier);
+        $registration = new RegistrationController($registrationService, $registrationService);
         $authentication = new AuthController(
             new AuthenticationService($this->pdo),
             $sessions,

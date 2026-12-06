@@ -157,19 +157,20 @@ for(const destination of ['signin','register','workspace'])for(const outcome of 
  assert.equal(await page.locator('#v8AuthenticationStatus').textContent(),'Deferred notice failure','current failures must still be disclosed');
  assert.deepEqual(errors,[]);
 });
-test('recovery is unavailable with visible accessible disclosure in both auth modes',async t=>{
+test('recover access is available from both auth modes and opens the reset-request form (ARC-4)',async t=>{
  const page=await fixture(t,390);
  for(const mode of ['signin','register']){
   await page.evaluate(mode=>window.ArchitexPublicAccess.showAuth(mode),mode);
   await page.waitForFunction(()=>document.querySelector('.is-auth-ready'));
   const recovery=page.getByRole('button',{name:'Recover access',exact:true});
-  assert.equal(await recovery.isDisabled(),true);
-  const disclosure=page.locator('#v8RecoveryUnavailable');
-  assert.equal(await disclosure.isVisible(),true);
-  assert.equal(await disclosure.textContent(),'Account recovery is not available here yet.');
-  assert.equal(await recovery.getAttribute('aria-describedby'),'v8RecoveryUnavailable');
-  await recovery.evaluate(el=>el.click());
-  assert.equal(await page.locator('#v8AuthenticationStatus').textContent(),mode==='register'?'Fixture: legal notice service not connected':'');
+  assert.equal(await recovery.isDisabled(),false);
+  assert.equal(await page.locator('#v8RecoveryUnavailable').count(),0);
+  await recovery.click();
+  assert.equal(await page.locator('.v8-signin-panel').getAttribute('data-mode'),'recover');
+  assert.equal(await page.locator('input[name=email]').isVisible(),true);
+  assert.equal(await page.locator('input[name=password]').count(),0);
+  await page.getByRole('button',{name:'← Back to sign in',exact:true}).click();
+  assert.equal(await page.locator('.v8-signin-panel').getAttribute('data-mode'),'signin');
  }
 });
 test('both auth modes show neutral access copy without unsupported security guarantees',async t=>{

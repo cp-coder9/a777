@@ -96,7 +96,9 @@ final readonly class AuthController
                 return Response::error(422, 'validation_failed', 'Token and password are required.');
             }
             $this->passwordResets->complete($body['token'], $body['password']);
-            return Response::success(['status' => 'password_updated']);
+            // complete() revokes every session for the account; drop this browser's cookie too so the
+            // follow-up sign-in is not rejected by SessionMiddleware on the now-revoked session.
+            return Response::success(['status' => 'password_updated'], headers: ['Set-Cookie' => $this->sessionCookie('', 0)]);
         } catch (IdentityException $exception) {
             return Response::error(400, $exception->reason, 'The password reset token is invalid or expired.');
         } catch (\InvalidArgumentException $exception) {

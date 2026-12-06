@@ -169,6 +169,49 @@ final class RegistrationServiceTest extends MariaDbTestCase
         self::assertSame($pending->verificationToken, $captured->token);
     }
 
+    public function testResendVerificationReplacesTheOutstandingLinkOnlyForPendingAccounts(): void
+    {
+        $captured = new class implements RegistrationNotifier {
+            /** @var list<string> */
+            public array $tokens = [];
+            public function isAvailable(): bool { return true; }
+            public function send(string $email, string $token, string $expiresAt): void { $this->tokens[] = $token; }
+        };
+        $service = new RegistrationService($this->pdo, $captured);
+        $pending = $service->register($this->registration());
+        $service->resendVerification('  OWNER@example.com ');
+        self::assertCount(2, $captured->tokens);
+        self::assertSame($pending->verificationToken, $captured->tokens[0]);
+        self::assertNotSame($captured->tokens[0], $captured->tokens[1]);
+        self::assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM email_verification_tokens WHERE consumed_at IS NULL')->fetchColumn());
+        try {
+            $service->verifyEmail($captured->tokens[0]);
+            self::fail('The superseded link must stop working.');
+        } catch (IdentityException $exception) {
+            self::assertSame('verification_invalid', $exception->reason);
+        }
+        $identity = $service->verifyEmail($captured->tokens[1]);
+        self::assertSame('owner@example.com', $identity->email);
+        self::assertSame('active', $this->pdo->query('SELECT status FROM users')->fetchColumn());
+
+        // Active and unknown accounts get no email and no error, so the endpoint cannot be used to probe accounts.
+        $service->resendVerification('owner@example.com');
+        $service->resendVerification('nobody@example.com');
+        self::assertCount(2, $captured->tokens);
+    }
+
+    public function testResendVerificationFailsClosedWithoutMailDelivery(): void
+    {
+        (new RegistrationService($this->pdo))->register($this->registration());
+        try {
+            (new RegistrationService($this->pdo))->resendVerification('owner@example.com');
+            self::fail('Expected resend without a mailer to fail closed.');
+        } catch (IdentityException $exception) {
+            self::assertSame('registration_email_unavailable', $exception->reason);
+        }
+        self::assertSame(1, $this->countRows('email_verification_tokens'));
+    }
+
     /** @param array<string,mixed> $override */
     private function registration(array $override = []): RegisterOrganisation
     {
