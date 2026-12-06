@@ -384,11 +384,20 @@
     }, true);
   }
 
-  // ARC-4: the emails link to /app?verify=… and /app?reset=…; handle them before falling back to the landing page.
-  async function handleSignedOut() {
+  // ARC-4: the emails link to /app?verify=… and /app?reset=…. These must work whether or not the browser
+  // already holds an Architex session, so the shell calls handleEmailLink() before it branches on /session.
+  function hasEmailLink() {
+    const params = new URLSearchParams(window.location.search);
+    return Boolean(params.get('verify') || params.get('reset'));
+  }
+
+  // csrfToken: pass the current session's token when one exists; CsrfMiddleware rejects session-bearing POSTs without it.
+  async function handleEmailLink(csrfToken = null) {
     const params = new URLSearchParams(window.location.search);
     const verify = params.get('verify');
     const reset = params.get('reset');
+    if (!verify && !reset) return null;
+    if (typeof api.setCsrf === 'function') api.setCsrf(csrfToken);
     if (verify) {
       stripQueryParameters(['verify']);
       showAuth('sign in');
@@ -406,11 +415,17 @@
       showAuth('reset');
       return 'reset';
     }
+    return null;
+  }
+
+  async function handleSignedOut() {
+    const handled = await handleEmailLink(null);
+    if (handled) return handled;
     showLanding();
     return 'landing';
   }
 
   landing?.addEventListener('load', bindLandingActions);
   bindLandingActions();
-  window.ArchitexPublicAccess = Object.freeze({ showLanding, showAuth, showWorkspace, handleSignedOut, safeDestination });
+  window.ArchitexPublicAccess = Object.freeze({ showLanding, showAuth, showWorkspace, handleSignedOut, hasEmailLink, handleEmailLink, safeDestination });
 }());

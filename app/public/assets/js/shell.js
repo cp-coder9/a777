@@ -1226,6 +1226,9 @@ Native IFC geometry interpretation is unavailable.</textarea></label></div><div 
     try {
       const session = await api.get('/session');
       api.setCsrf(session.csrfToken);
+      // ARC-4: an email link (verify / reset) wins over an existing session, otherwise the token is silently ignored.
+      const publicAccess = window.ArchitexPublicAccess;
+      if (publicAccess?.hasEmailLink?.() && await publicAccess.handleEmailLink(session.csrfToken)) { root.dataset.shellState = 'email-link'; return; }
       await hydrate(session);
     } catch (error) {
       root.dataset.shellState = error.status === 401 ? 'signed-out' : 'error';

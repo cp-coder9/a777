@@ -17,8 +17,9 @@ async function fixture(t,url,responses={}){
  await page.evaluate(responses=>{
   window.posts=[];
   window.ArchitexApi={ApiClient:class{
+   setCsrf(token){window.csrf=token||null;}
    get(){return Promise.reject(new Error('Fixture: legal notice service not connected'));}
-   async post(url,payload){window.posts.push({url,payload});const r=responses[url];if(r&&r.error){const e=new Error(r.error);e.status=r.status||400;throw e;}return r||{};}
+   async post(url,payload){window.posts.push({url,payload});window.postCsrf=(window.postCsrf||[]).concat([window.csrf??null]);const r=responses[url];if(r&&r.error){const e=new Error(r.error);e.status=r.status||400;throw e;}return r||{};}
   }};
  },responses);
  await page.addScriptTag({content:fs.readFileSync(path.join(pub,'assets/js/public-access.js'),'utf8')});
@@ -63,6 +64,43 @@ test('reset link sets a new password through the API and returns to sign-in',asy
  await page.waitForFunction(()=>window.posts.length===1);
  assert.deepEqual(await page.evaluate(()=>window.posts[0]),{url:'/password-resets/complete',payload:{token:'fixture-reset-token-000000000001',password:'new-password-123456'}});
  assert.match(await status(page),/Password changed/);
+});
+
+test('signed-in browser: reset link still opens the new-password form and sends the session CSRF token',async t=>{
+ const page=await fixture(t,'http://access-fixture.test/app?reset=fixture-reset-token-000000000002',{'/password-resets/complete':{status:'completed'}});
+ assert.equal(await page.evaluate(()=>window.ArchitexPublicAccess.hasEmailLink()),true);
+ assert.equal(await page.evaluate(()=>window.ArchitexPublicAccess.handleEmailLink('session-csrf-token')),'reset');
+ assert.equal(new URL(page.url()).search,'');
+ await page.waitForFunction(()=>document.querySelector('.is-auth-ready'));
+ await page.locator('input[name=password]').fill('new-password-123456');
+ await page.locator('input[name=passwordConfirm]').fill('new-password-123456');
+ await page.locator('.v8-enter-button').click();
+ await page.waitForFunction(()=>window.posts.length===1);
+ assert.deepEqual(await page.evaluate(()=>window.posts[0]),{url:'/password-resets/complete',payload:{token:'fixture-reset-token-000000000002',password:'new-password-123456'}});
+ assert.deepEqual(await page.evaluate(()=>window.postCsrf),['session-csrf-token']);
+ assert.match(await status(page),/Password changed/);
+});
+
+test('signed-in browser: verification link for another account is still processed with the session CSRF token',async t=>{
+ const page=await fixture(t,'http://access-fixture.test/app?verify=fixture-verify-token-0002',{'/registrations/verify-email':{id:'b'.repeat(32)}});
+ assert.equal(await page.evaluate(()=>window.ArchitexPublicAccess.handleEmailLink('session-csrf-token')),'verify');
+ assert.deepEqual(await page.evaluate(()=>window.posts),[{url:'/registrations/verify-email',payload:{token:'fixture-verify-token-0002'}}]);
+ assert.deepEqual(await page.evaluate(()=>window.postCsrf),['session-csrf-token']);
+ assert.match(await status(page),/Email verified/);
+});
+
+test('no email link: handleEmailLink leaves the session flow alone',async t=>{
+ const page=await fixture(t,'http://access-fixture.test/app?next=%2Fv1');
+ assert.equal(await page.evaluate(()=>window.ArchitexPublicAccess.hasEmailLink()),false);
+ assert.equal(await page.evaluate(()=>window.ArchitexPublicAccess.handleEmailLink('session-csrf-token')),null);
+ assert.equal(await page.evaluate(()=>window.posts.length),0);
+ assert.equal(new URL(page.url()).search,'?next=%2Fv1');
+});
+
+test('signed-out verification link sends no CSRF token',async t=>{
+ const page=await fixture(t,'http://access-fixture.test/app?verify=fixture-verify-token-0003',{'/registrations/verify-email':{id:'c'.repeat(32)}});
+ assert.equal(await page.evaluate(()=>window.ArchitexPublicAccess.handleSignedOut()),'verify');
+ assert.deepEqual(await page.evaluate(()=>window.postCsrf),[null]);
 });
 
 test('recover access requests a reset email without revealing whether the account exists',async t=>{
