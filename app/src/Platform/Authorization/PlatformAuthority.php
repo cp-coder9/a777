@@ -60,6 +60,14 @@ final readonly class PlatformAuthority
         return array_values(array_map('strval', $statement->fetchAll(PDO::FETCH_COLUMN)));
     }
 
+    /** ARC-3: a platform-assigned trust verifier for this organisation (or any organisation when unscoped). */
+    public function canVerifyExternally(string $userId, string $organisationId): bool
+    {
+        $statement = $this->pdo->prepare("SELECT 1 FROM platform_authority_grants WHERE user_id=UNHEX(:u) AND authority='trust_verifier' AND revoked_at IS NULL AND (organisation_id IS NULL OR organisation_id=UNHEX(:o)) LIMIT 1");
+        $statement->execute(['u' => $userId, 'o' => $organisationId]);
+        return $statement->fetchColumn() !== false;
+    }
+
     /** Only a platform governor may grant. Returns the grant id. */
     public function grant(string $actorUserId, string $targetUserId, string $authority, ?string $professionalBody, ?string $organisationId, string $reason): string
     {
@@ -100,12 +108,15 @@ final readonly class PlatformAuthority
 
     private function insertGrant(?string $actorUserId, string $targetUserId, string $authority, ?string $professionalBody, ?string $organisationId, string $reason): string
     {
-        if (!in_array($authority, ['platform_governor','cpd_accreditor'], true)) {
+        if (!in_array($authority, ['platform_governor','cpd_accreditor','trust_verifier'], true)) {
             throw new PlatformAuthorityException('platform_authority_invalid');
         }
         if ($authority === 'cpd_accreditor' && !in_array($professionalBody, self::BODIES, true)) {
             // An accreditation partner is always scoped to a professional body.
             throw new PlatformAuthorityException('platform_authority_scope_required');
+        }
+        if ($authority === 'trust_verifier' && $professionalBody !== null) {
+            throw new PlatformAuthorityException('platform_authority_scope_invalid');
         }
         if ($authority === 'platform_governor' && ($professionalBody !== null || $organisationId !== null)) {
             throw new PlatformAuthorityException('platform_authority_scope_invalid');

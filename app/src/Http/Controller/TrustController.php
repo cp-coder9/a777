@@ -51,6 +51,13 @@ final readonly class TrustController
         return $this->write($request, fn(array $body, string $organisationId, string $userId): Response => Response::success($this->service->review($organisationId, $userId, strtolower($verificationId), $body)));
     }
 
+    public function revoke(Request $request): Response
+    {
+        $verificationId = $request->attribute('verificationId');
+        if (!is_string($verificationId) || preg_match('/\A[a-f0-9]{32}\z/i', $verificationId) !== 1) return Response::error(404, 'verification_not_found', 'Verification not found.');
+        return $this->write($request, fn(array $body, string $organisationId, string $userId): Response => Response::success($this->service->revoke($organisationId, $userId, strtolower($verificationId), $body)));
+    }
+
     public function directory(Request $request): Response
     {
         return Response::success($this->service->searchDirectory($request->query('profession'), $request->query('serviceArea')));
@@ -68,7 +75,8 @@ final readonly class TrustController
         } catch (TrustException $exception) {
             $status = match ($exception->reason) {
                 'verification_not_found','evidence_file_not_found','membership_not_found' => 404,
-                'review_permission_denied' => 403,
+                'review_permission_denied','external_verifier_required' => 403,
+                'verification_revoked' => 409,
                 default => 422,
             };
             return Response::error($status, $exception->reason, 'The trust workflow request could not be completed.');

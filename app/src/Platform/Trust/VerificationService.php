@@ -8,6 +8,7 @@ use Architex\Platform\Audit\AuditService;
 use Architex\Platform\Identity\Identifier;
 use DateTimeImmutable;
 use JsonException;
+use Architex\Platform\Authorization\PlatformAuthority;
 use PDO;
 use Throwable;
 
@@ -18,10 +19,12 @@ final readonly class VerificationService
     private const SUBMISSION_GRADES = ['self_declared','document_uploaded'];
     private const REVIEW_DECISIONS = ['manually_reviewed','externally_verified','rejected'];
     private AuditService $audit;
+    private PlatformAuthority $authority;
 
-    public function __construct(private PDO $pdo)
+    public function __construct(private PDO $pdo, ?PlatformAuthority $authority = null)
     {
         $this->audit = new AuditService($pdo);
+        $this->authority = $authority ?? new PlatformAuthority($pdo);
     }
 
     /** @param array<string,mixed> $input @return array<string,mixed> */
@@ -97,15 +100,21 @@ final readonly class VerificationService
         $provider = $this->nullableText($input, 'provider', 160);
         $providerReference = $this->nullableText($input, 'providerReference', 180);
         if ($decision === 'externally_verified' && ($provider === null || $providerReference === null)) throw new TrustException('external_provider_evidence_required');
+        // ARC-3: internal review (manually_reviewed/rejected) stays with the tenant; external verification needs a
+        // platform-assigned trust verifier for this organisation. Typing a provider name is no longer enough.
+        if ($decision === 'externally_verified' && !$this->authority->canVerifyExternally(strtolower($reviewerId), strtolower($organisationId))) throw new TrustException('external_verifier_required');
         $note = $this->optionalText($input, 'note', 4000);
 
         $this->pdo->beginTransaction();
         try {
-            $find = $this->pdo->prepare('SELECT kind,LOWER(HEX(user_id)) subject_user_id FROM verification_records WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:organisation_id) FOR UPDATE');
+            $find = $this->pdo->prepare('SELECT kind,grade,LOWER(HEX(user_id)) subject_user_id FROM verification_records WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:organisation_id) FOR UPDATE');
             $find->execute(['id'=>$verificationId,'organisation_id'=>$organisationId]);
             $record = $find->fetch();
             if (!is_array($record)) throw new TrustException('verification_not_found');
             if (hash_equals((string)$record['subject_user_id'], strtolower($reviewerId))) throw new TrustException('self_review_forbidden');
+            if ((string)$record['grade'] === 'revoked') throw new TrustException('verification_revoked');
+            // A tenant reviewer cannot overwrite an independent verification with their own decision.
+            if ((string)$record['grade'] === 'externally_verified' && !$this->authority->canVerifyExternally(strtolower($reviewerId), strtolower($organisationId))) throw new TrustException('external_verifier_required');
             $kind = (string)$record['kind'];
             $update = $this->pdo->prepare('UPDATE verification_records SET grade=:decision,provider=:provider,provider_reference=:provider_reference,reviewed_by=UNHEX(:reviewer),reviewed_at=UTC_TIMESTAMP(6) WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:organisation_id)');
             $update->execute(['decision'=>$decision,'provider'=>$provider,'provider_reference'=>$providerReference,'reviewer'=>$reviewerId,'id'=>$verificationId,'organisation_id'=>$organisationId]);
@@ -118,6 +127,39 @@ final readonly class VerificationService
             throw $exception;
         }
         return ['id'=>$verificationId,'kind'=>$kind,'grade'=>$decision,'effectiveGrade'=>$decision];
+    }
+
+    /**
+     * ARC-3: revoke a verification. Tenant owners/admins and platform trust verifiers may revoke (revoking only ever
+     * lowers trust). The record keeps its history; its grade becomes 'revoked', so every badge, directory listing and
+     * gate that looks for manually_reviewed/externally_verified stops counting it immediately.
+     * @param array<string,mixed> $input @return array<string,mixed>
+     */
+    public function revoke(string $organisationId, string $actorId, string $verificationId, array $input): array
+    {
+        if (!$this->authority->canVerifyExternally(strtolower($actorId), strtolower($organisationId))) $this->assertReviewer($organisationId, $actorId);
+        $reason = $this->optionalText($input, 'reason', 2000);
+        if ($reason === '') throw new TrustException('revoke_reason_required');
+        if (($input['humanConfirmed'] ?? false) !== true) throw new TrustException('human_confirmation_required');
+        $this->pdo->beginTransaction();
+        try {
+            $find = $this->pdo->prepare('SELECT kind,grade FROM verification_records WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:organisation_id) FOR UPDATE');
+            $find->execute(['id'=>$verificationId,'organisation_id'=>$organisationId]);
+            $record = $find->fetch();
+            if (!is_array($record)) throw new TrustException('verification_not_found');
+            if ((string)$record['grade'] === 'revoked') throw new TrustException('verification_revoked');
+            $previous = (string)$record['grade'];
+            $this->pdo->prepare("UPDATE verification_records SET grade='revoked',revoked_at=UTC_TIMESTAMP(6),revoked_by=UNHEX(:actor),revoke_reason=:reason WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:organisation_id)")
+                ->execute(['actor'=>$actorId,'reason'=>$reason,'id'=>$verificationId,'organisation_id'=>$organisationId]);
+            $this->pdo->prepare("INSERT INTO verification_reviews(id,verification_id,organisation_id,reviewer_user_id,decision,review_note) VALUES(UNHEX(:id),UNHEX(:verification_id),UNHEX(:organisation_id),UNHEX(:reviewer),'revoked',:note)")
+                ->execute(['id'=>Identifier::generate(),'verification_id'=>$verificationId,'organisation_id'=>$organisationId,'reviewer'=>$actorId,'note'=>$reason]);
+            $this->audit->append($organisationId, $actorId, 'verification.revoked', 'verification_record', $verificationId, ['kind'=>(string)$record['kind'],'previousGrade'=>$previous,'reason'=>$reason]);
+            $this->pdo->commit();
+        } catch (Throwable $exception) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $exception;
+        }
+        return ['id'=>$verificationId,'kind'=>(string)$record['kind'],'grade'=>'revoked','effectiveGrade'=>'revoked','previousGrade'=>$previous];
     }
 
     /** @return list<array<string,mixed>> */
@@ -197,7 +239,7 @@ final readonly class VerificationService
     /** @return array{grade:?string,kind:?string,registrationBody:?string,registrationNumber:?string} */
     private function bestBadge(string $organisationId, string $userId): array
     {
-        $statement = $this->pdo->prepare("SELECT kind,grade,registration_body,registration_number,DATE_FORMAT(expires_on,'%Y-%m-%d') expires_on FROM verification_records WHERE organisation_id=UNHEX(:organisation_id) AND user_id=UNHEX(:user_id) AND grade<>'rejected' ORDER BY FIELD(grade,'externally_verified','manually_reviewed','document_uploaded','self_declared') ASC,created_at DESC");
+        $statement = $this->pdo->prepare("SELECT kind,grade,registration_body,registration_number,DATE_FORMAT(expires_on,'%Y-%m-%d') expires_on FROM verification_records WHERE organisation_id=UNHEX(:organisation_id) AND user_id=UNHEX(:user_id) AND grade NOT IN ('rejected','revoked') ORDER BY FIELD(grade,'externally_verified','manually_reviewed','document_uploaded','self_declared') ASC,created_at DESC");
         $statement->execute(['organisation_id'=>$organisationId,'user_id'=>$userId]);
         foreach ($statement as $row) {
             $grade = $this->effectiveGrade((string)$row['grade'], is_string($row['expires_on']) ? $row['expires_on'] : null);
