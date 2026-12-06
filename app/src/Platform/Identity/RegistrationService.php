@@ -10,7 +10,7 @@ use PDO;
 use PDOException;
 use Throwable;
 
-final readonly class RegistrationService implements RegistrationGateway
+final readonly class RegistrationService implements RegistrationGateway, VerificationResendGateway
 {
     private PasswordHasher $passwords;
     private OrganisationRepository $organisations;
@@ -94,6 +94,36 @@ final readonly class RegistrationService implements RegistrationGateway
             }
             $this->pdo->commit();
             return new AuthenticatedIdentity($userId, (string) $row['email'], $memberships);
+        } catch (Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    public function resendVerification(string $email): void
+    {
+        if ($this->notifier === null || !$this->notifier->isAvailable()) {
+            throw new IdentityException('registration_email_unavailable', 'Registration email delivery is temporarily unavailable.');
+        }
+        $find = $this->pdo->prepare("SELECT HEX(id) id,email FROM users WHERE email=:email AND status='pending_email_verification'");
+        $find->execute(['email' => strtolower(trim($email))]);
+        $user = $find->fetch();
+        if (!is_array($user)) {
+            return;
+        }
+        $userId = strtolower((string) $user['id']);
+        $token = $this->newToken();
+        $this->pdo->beginTransaction();
+        try {
+            // Only the newest link stays usable.
+            $this->pdo->prepare('UPDATE email_verification_tokens SET consumed_at=UTC_TIMESTAMP(6) WHERE user_id=UNHEX(:user_id) AND consumed_at IS NULL')->execute(['user_id' => $userId]);
+            $issue = $this->pdo->prepare("INSERT INTO email_verification_tokens (id,user_id,token_hash,expires_at) VALUES (UNHEX(:id),UNHEX(:user_id),:token_hash,UTC_TIMESTAMP(6) + INTERVAL 30 MINUTE)");
+            $issue->execute(['id' => Identifier::generate(), 'user_id' => $userId, 'token_hash' => hash('sha256', $token)]);
+            $expires = (string) $this->pdo->query("SELECT DATE_FORMAT(UTC_TIMESTAMP(6)+INTERVAL 30 MINUTE,'%Y-%m-%dT%H:%i:%s.%fZ')")->fetchColumn();
+            $this->notifier->send((string) $user['email'], $token, $expires);
+            $this->pdo->commit();
         } catch (Throwable $exception) {
             if ($this->pdo->inTransaction()) {
                 $this->pdo->rollBack();

@@ -57,4 +57,21 @@ final class PublicAccessUiTest extends TestCase
             $javascript,
         );
     }
+
+    public function testEmailLinksAndSignInRedirectAreHandled(): void
+    {
+        $javascript = (string) file_get_contents(dirname(__DIR__, 2) . '/public/assets/js/public-access.js');
+        $shell = (string) file_get_contents(dirname(__DIR__, 2) . '/public/assets/js/shell.js');
+        // ARC-4: verification and reset links from the emails are consumed.
+        self::assertStringContainsString("params.get('verify')", $javascript);
+        self::assertStringContainsString("'/registrations/verify-email'", $javascript);
+        self::assertStringContainsString("params.get('reset')", $javascript);
+        self::assertStringContainsString("'/password-resets/complete'", $javascript);
+        self::assertStringContainsString("'/registrations/resend-verification'", $javascript);
+        self::assertStringNotContainsString('Account recovery is not available here yet.', $javascript);
+        self::assertStringContainsString('ArchitexPublicAccess.handleSignedOut', $shell);
+        // ARC-5: a successful sign-in goes to the dashboard rather than reloading /app.
+        self::assertStringContainsString('window.location.assign(postSignInDestination())', $javascript);
+        self::assertStringNotContainsString("'/sessions', {email:values.get('email'), password:values.get('password')});\n        window.location.reload();", $javascript);
+    }
 }

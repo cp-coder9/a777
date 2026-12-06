@@ -22,6 +22,7 @@ use Architex\Platform\Identity\RegisterOrganisation;
 use Architex\Platform\Identity\RegistrationGateway;
 use Architex\Platform\Identity\SessionGateway;
 use Architex\Platform\Identity\SessionToken;
+use Architex\Platform\Identity\VerificationResendGateway;
 use PHPUnit\Framework\TestCase;
 
 final class AuthControllerTest extends TestCase
@@ -136,10 +137,37 @@ final class AuthControllerTest extends TestCase
             ['GET','/api/v1/session','',401],
             ['POST','/api/v1/password-resets','{"email":"owner@example.com"}',202],
             ['POST','/api/v1/password-resets/complete','{"token":"long-enough-token-value-for-reset-completion","password":"replacement valid password"}',200],
+            ['POST','/api/v1/registrations/resend-verification','{"email":"owner@example.com"}',503],
         ];
         foreach ($cases as [$method,$path,$body,$status]) {
             self::assertSame($status, $router->dispatch(Request::json($method, $path, [], $body))->status(), $path);
         }
+    }
+
+    public function testResendVerificationNeverRevealsWhetherAnAccountExists(): void
+    {
+        $registration = new class implements RegistrationGateway {
+            public function register(RegisterOrganisation $command): PendingRegistration { throw new \LogicException(); }
+            public function verifyEmail(string $plaintextToken): AuthenticatedIdentity { throw new \LogicException(); }
+        };
+        $resends = new class implements VerificationResendGateway {
+            /** @var list<string> */
+            public array $emails = [];
+            public function resendVerification(string $email): void { $this->emails[] = $email; }
+        };
+        $controller = new RegistrationController($registration, $resends);
+        $known = $controller->resendVerification(Request::json('POST', '/', [], '{"email":"owner@example.com"}'));
+        $unknown = $controller->resendVerification(Request::json('POST', '/', [], '{"email":"nobody@example.com"}'));
+        self::assertSame(202, $known->status());
+        self::assertSame($known->body(), $unknown->body());
+        self::assertSame(['owner@example.com', 'nobody@example.com'], $resends->emails);
+        self::assertSame(422, $controller->resendVerification(Request::json('POST', '/', [], '{"email":""}'))->status());
+        self::assertSame(400, $controller->resendVerification(Request::json('POST', '/', [], '{'))->status());
+
+        $unavailable = new class implements VerificationResendGateway {
+            public function resendVerification(string $email): void { throw new IdentityException('registration_email_unavailable', 'down'); }
+        };
+        self::assertSame(503, (new RegistrationController($registration, $unavailable))->resendVerification(Request::json('POST', '/', [], '{"email":"owner@example.com"}'))->status());
     }
 
     private function authentication(?AuthenticatedIdentity $identity = null): AuthenticationGateway

@@ -39,6 +39,7 @@
   });
   let transitionTimer = null;
   let authMode = 'signin';
+  let resetToken = null;
   const signupNotices = new WeakMap();
   let landingTrigger = null;
   let pausedLandingAnimations = [];
@@ -78,6 +79,22 @@
   const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[character]));
   const slugify = value => String(value || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
 
+  // ARC-5: where to go after sign-in. Only same-origin paths are accepted; default is the dashboard at "/".
+  function safeDestination(raw) {
+    const value = String(raw || '');
+    if (!value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\') || /[\u0000-\u001f]/.test(value)) return '/';
+    if (value.startsWith('/api/')) return '/';
+    return value;
+  }
+  function postSignInDestination() {
+    return safeDestination(new URLSearchParams(window.location.search).get('next'));
+  }
+  function stripQueryParameters(names) {
+    const url = new URL(window.location.href);
+    names.forEach(name => url.searchParams.delete(name));
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  }
+
   function setState(state) {
     if (!accessStates.includes(state)) throw new Error('Unknown public access state.');
     root.dataset.accessState = state;
@@ -111,7 +128,32 @@
     return '<option value="" disabled>Select your role profile…</option>' + roleGroups.map(([group, keys]) => `<optgroup label="${escapeHtml(group)}">${keys.map(key => `<option value="${key}">${escapeHtml(labels.get(key))}</option>`).join('')}</optgroup>`).join('');
   }
 
+  function recoveryMarkup() {
+    const reset = authMode === 'reset';
+    return `<div class="v8-signin">
+      <button type="button" class="v8-signin-back" data-access-back>← Back to landing</button>
+      <section class="v8-signin-panel" data-mode="${authMode}">
+        <div class="v8-signin-identity">
+          ${brand()}
+          <div class="v8-access-badge">▣ V8 account recovery</div>
+          <h1>${reset ? 'Choose a new password' : 'Recover access'}</h1>
+          <p>${reset ? 'Set a new password for your Architex account.' : 'We will email you a link to reset your password.'}</p>
+        </div>
+        <form class="v8-signin-form" id="v8AuthenticationForm">
+          <div class="v8-form-head"><span class="v8-step">${reset ? '02 / Reset' : '01 / Recover'}</span><h2>${reset ? 'New password' : 'Reset your password'}</h2><p>${reset ? 'Use at least 12 characters.' : 'Enter the email address you registered with.'}</p></div>
+          ${reset
+            ? '<label>New password<input name="password" aria-label="New password" type="password" minlength="12" autocomplete="new-password" required></label><label>Confirm new password<input name="passwordConfirm" aria-label="Confirm new password" type="password" minlength="12" autocomplete="new-password" required></label>'
+            : '<label>Email address<input name="email" aria-label="Email address" type="email" placeholder="name@example.com" autocomplete="email" required></label>'}
+          <button class="v8-enter-button" type="submit">${reset ? 'Set new password' : 'Send reset link'} →</button>
+          <p id="v8AuthenticationStatus" class="v8-auth-status" role="alert"></p>
+          <p class="v8-auth-note"><button type="button" class="v8-link-button" data-auth-mode="signin">← Back to sign in</button></p>
+        </form>
+      </section>
+    </div>`;
+  }
+
   function authMarkup() {
+    if (authMode === 'recover' || authMode === 'reset') return recoveryMarkup();
     const register = authMode === 'register';
     return `<div class="v8-signin">
       <button type="button" class="v8-signin-back" data-access-back>← Back to landing</button>
@@ -136,8 +178,8 @@
           </div></div>
           <label>Email address<input name="email" aria-label="Email address" type="email" placeholder="name@example.com" autocomplete="email" required></label>
           <label>Password<input name="password" aria-label="Password" type="password" placeholder="••••••••" minlength="${register ? '12' : '1'}" autocomplete="${register ? 'new-password' : 'current-password'}" required></label>
-          <div class="v8-form-meta"><label><input type="checkbox" name="trustedDevice"> Trusted device preference (not applied)</label><button type="button" disabled aria-describedby="v8RecoveryUnavailable">Recover access</button></div>
-          <p id="v8RecoveryUnavailable" class="v8-auth-note">Account recovery is not available here yet.</p>
+          <div class="v8-form-meta"><label><input type="checkbox" name="trustedDevice"> Trusted device preference (not applied)</label><button type="button" data-auth-mode="recover">Recover access</button></div>
+          ${register ? '' : '<p class="v8-auth-note">Didn&#39;t get the verification email, or the link expired? <button type="button" class="v8-link-button" data-resend-verification>Resend verification email</button></p>'}
           <button class="v8-enter-button" type="submit">${register ? 'Create account' : 'Enter workspace'} →</button>
           <p id="v8AuthenticationStatus" class="v8-auth-status" role="alert"></p>
           <p class="v8-auth-note">◇ Sign in with your account email and password.</p>
@@ -184,7 +226,23 @@
     try {
       if (authMode === 'signin') {
         await api.post('/sessions', {email:values.get('email'), password:values.get('password')});
-        window.location.reload();
+        // ARC-5: land on the dashboard (or the page that sent the user here) instead of reloading /app.
+        window.location.assign(postSignInDestination());
+        return;
+      }
+      if (authMode === 'recover') {
+        await api.post('/password-resets', {email:values.get('email')});
+        if (!isCurrentAuth(form)) return;
+        status.textContent = 'If that email has an active account, a reset link is on its way. Check your inbox.';
+        form.reset();
+        return;
+      }
+      if (authMode === 'reset') {
+        if (values.get('password') !== values.get('passwordConfirm')) throw new Error('The two passwords do not match.');
+        await api.post('/password-resets/complete', {token:resetToken, password:values.get('password')});
+        resetToken = null;
+        stripQueryParameters(['reset']);
+        showAuthNotice('signin', 'Password changed. Sign in with your new password.');
         return;
       }
       const profile = {};
@@ -205,7 +263,7 @@
     } finally {
       if (isCurrentAuth(form)) {
         submit.disabled = false;
-        submit.textContent = authMode === 'register' ? 'Create account →' : 'Enter workspace →';
+        submit.textContent = ({register:'Create account →', recover:'Send reset link →', reset:'Set new password →'})[authMode] || 'Enter workspace →';
       }
     }
   }
@@ -217,6 +275,7 @@
       bindAuth();
     }));
     document.querySelector('[data-access-back]')?.addEventListener('click', showLanding);
+    document.querySelector('[data-resend-verification]')?.addEventListener('click', resendVerification);
     const form = document.getElementById('v8AuthenticationForm');
     form?.addEventListener('submit', submitAuthentication);
     form?.elements.organisationName?.addEventListener('input', event => {
@@ -233,8 +292,35 @@
     }
   }
 
+  async function resendVerification(event) {
+    const form = document.getElementById('v8AuthenticationForm');
+    const status = document.getElementById('v8AuthenticationStatus');
+    const email = String(form?.elements.email?.value || '').trim();
+    const button = event.currentTarget;
+    if (!email) { status.textContent = 'Enter your email address above, then resend.'; form?.elements.email?.focus(); return; }
+    button.disabled = true;
+    try {
+      await api.post('/registrations/resend-verification', {email});
+      if (isCurrentAuth(form)) status.textContent = 'If that account is still waiting for verification, a new link is on its way.';
+    } catch (error) {
+      if (isCurrentAuth(form)) status.textContent = error.message;
+    } finally {
+      if (isCurrentAuth(form)) button.disabled = false;
+    }
+  }
+
+  function showAuthNotice(mode, message) {
+    authMode = mode;
+    if (authMount) {
+      authMount.innerHTML = authMarkup();
+      bindAuth();
+      const status = document.getElementById('v8AuthenticationStatus');
+      if (status) { status.textContent = message; status.classList.add('is-notice'); }
+    }
+  }
+
   function showAuth(mode) {
-    authMode = mode === 'sign up' || mode === 'create account' || mode === 'register' ? 'register' : 'signin';
+    authMode = ['sign up', 'create account', 'register'].includes(mode) ? 'register' : (['recover', 'reset'].includes(mode) ? mode : 'signin');
     if (transitionTimer !== null) window.clearTimeout(transitionTimer);
     setState('auth');
     access?.classList.remove('is-auth-ready');
@@ -298,7 +384,33 @@
     }, true);
   }
 
+  // ARC-4: the emails link to /app?verify=… and /app?reset=…; handle them before falling back to the landing page.
+  async function handleSignedOut() {
+    const params = new URLSearchParams(window.location.search);
+    const verify = params.get('verify');
+    const reset = params.get('reset');
+    if (verify) {
+      stripQueryParameters(['verify']);
+      showAuth('sign in');
+      try {
+        await api.post('/registrations/verify-email', {token:verify});
+        showAuthNotice('signin', 'Email verified. Your account is active — sign in to continue.');
+      } catch (error) {
+        showAuthNotice('signin', `${error.message} You can request a new verification email below.`);
+      }
+      return 'verify';
+    }
+    if (reset) {
+      resetToken = reset;
+      stripQueryParameters(['reset']);
+      showAuth('reset');
+      return 'reset';
+    }
+    showLanding();
+    return 'landing';
+  }
+
   landing?.addEventListener('load', bindLandingActions);
   bindLandingActions();
-  window.ArchitexPublicAccess = Object.freeze({ showLanding, showAuth, showWorkspace });
+  window.ArchitexPublicAccess = Object.freeze({ showLanding, showAuth, showWorkspace, handleSignedOut, safeDestination });
 }());

@@ -14,6 +14,9 @@ final class V1ClonePageTest extends TestCase
         $denied = $controller(Request::json('GET', '/v1-candidate.php'));
         self::assertSame(401, $denied->status());
         self::assertStringNotContainsString('PRIVATE CANDIDATE', $denied->body());
+        // ARC-5: the sign-in link brings the user back to the dashboard afterwards.
+        self::assertStringContainsString('href="/app?next=%2F"', $controller(Request::json('GET', '/'))->body());
+        self::assertStringContainsString('href="/app?next=%2Fv1"', $controller(Request::json('GET', '/v1'))->body());
         $request = Request::json('GET', '/v1-candidate.php')->withAttribute('identity', new AuthenticatedIdentity(str_repeat('a', 32), 'test@example.test', []));
         $allowed = $controller($request);
         self::assertSame(200, $allowed->status());
