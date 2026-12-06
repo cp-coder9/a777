@@ -105,6 +105,24 @@ final class AuthControllerTest extends TestCase
         self::assertSame('password_reset_invalid', $completed->json()['error']['code']);
     }
 
+    public function testSuccessfulPasswordResetExpiresTheBrowserSessionCookie(): void
+    {
+        $resets = new class implements PasswordResetGateway {
+            public ?string $token = null;
+            public function request(string $email): void {}
+            public function complete(string $token, string $newPassword): void { $this->token = $token; }
+        };
+        $controller = new AuthController($this->authentication(), $this->sessions(), $resets);
+        $completed = $controller->completePasswordReset(Request::json('POST', '/', [], '{"token":"good-token-value-that-is-long-enough-for-input","password":"replacement valid password"}'));
+        self::assertSame(200, $completed->status());
+        self::assertSame('password_updated', $completed->json()['data']['status']);
+        self::assertSame('good-token-value-that-is-long-enough-for-input', $resets->token);
+        $cookie = (string) $completed->header('Set-Cookie');
+        self::assertStringStartsWith('architex_session=;', $cookie);
+        self::assertStringContainsString('Max-Age=0', $cookie);
+        self::assertStringContainsString('HttpOnly; Secure; SameSite=Lax', $cookie);
+    }
+
     public function testRegistersTheCompleteVersionedAuthenticationRouteSurface(): void
     {
         $identity = new AuthenticatedIdentity(str_repeat('a', 32), 'owner@example.com', []);
