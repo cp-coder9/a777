@@ -62,6 +62,8 @@ use Architex\Http\Controller\NuancedQcController;
 use Architex\Http\Middleware\CsrfMiddleware;
 use Architex\Http\Middleware\JsonRequestMiddleware;
 use Architex\Http\Middleware\OrganisationContextMiddleware;
+use Architex\Http\Middleware\ProjectAccessMiddleware;
+use Architex\Platform\Authorization\ProjectAccessPolicy;
 use Architex\Http\Middleware\RateLimitMiddleware;
 use Architex\Http\Middleware\PermissionMiddleware;
 use Architex\Http\Middleware\SecurityHeadersMiddleware;
@@ -451,6 +453,7 @@ final readonly class AuthenticationKernelFactory
             new SessionMiddleware($sessions),
             new OrganisationContextMiddleware(),
             new CsrfMiddleware($sessions),
+            new ProjectAccessMiddleware(new ProjectAccessPolicy($this->pdo)),
         ], logger: JsonLogger::toFile(dirname(__DIR__, 2) . '/storage/logs/application.jsonl'));
     }
 }

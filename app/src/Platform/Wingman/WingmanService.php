@@ -10,6 +10,7 @@ use Architex\Infrastructure\AI\WingmanModel;
 use Architex\Platform\Authorization\PermissionService;
 use Architex\Platform\Identity\Identifier;
 use JsonException;
+use Architex\Platform\Authorization\ProjectAccessPolicy;
 use PDO;
 use Throwable;
 
@@ -182,6 +183,8 @@ final readonly class WingmanService
         $statement = $this->pdo->prepare("SELECT 1 FROM projects p JOIN organisation_memberships m ON m.organisation_id=p.organisation_id AND m.user_id=UNHEX(:user) AND m.status='active' WHERE p.organisation_id=UNHEX(:organisation) AND p.id=UNHEX(:project)");
         $statement->execute(['user' => $userId, 'organisation' => $organisationId, 'project' => $projectId]);
         if ($statement->fetchColumn() === false) throw new WingmanException('context_denied');
+        // ARC-2: Wingman may only use project context the user can reach.
+        if (!(new ProjectAccessPolicy($this->pdo))->allows($organisationId, $projectId, $userId)) throw new WingmanException('context_denied');
     }
 
     private function createConversation(string $organisationId, string $userId, ?string $projectId, string $route, string $prompt): string

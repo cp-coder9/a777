@@ -4,6 +4,7 @@ namespace Architex\Platform\Project;
 
 use Architex\Platform\Audit\AuditService;
 use Architex\Platform\Identity\Identifier;
+use Architex\Platform\Authorization\ProjectAccessPolicy;
 use PDO;
 use PDOException;
 use Throwable;
@@ -63,6 +64,8 @@ final readonly class ProjectPassportService
         $statement->execute(['user_id'=>$context->userId,'project_id'=>$context->projectId,'organisation_id'=>$context->organisationId]);
         $row = $statement->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row)) return null;
+        // ARC-2: membership of the organisation is not enough to see a project.
+        if (!(new ProjectAccessPolicy($this->pdo))->allows($context->organisationId, $context->projectId, $context->userId)) return null;
         $phase = ProjectPhase::from((string) $row['current_phase']);
         $usable = (new \Architex\Platform\Records\ProjectRecordService($this->pdo))->usableTypes($context);
         $missing = [];
