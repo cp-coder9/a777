@@ -32,8 +32,14 @@ foreach($users as $role=>$id){
     $service->saveProfile($organisation,$id,$role==='platform_admin'?'owner':'member',[
         'fullName'=>'Browser '.str_replace('_',' ',$role),'profession'=>'Architect','professionalBody'=>'SACAP',
         'registrationNumber'=>'LOCAL-'.strtoupper($role),'registrationCategory'=>'PrArch','cycleStart'=>'2026-01-01','cycleEnd'=>'2030-12-31',
-        'participationRole'=>$role==='platform_admin'?'platform_admin':'learner','popiaConsent'=>true,
+        'participationRole'=>$role==='platform_admin'?'tenant_admin':'learner','popiaConsent'=>true,
     ]);
+    // ARC-1: accreditation partners are platform grants, not tenant-assigned profile roles.
+    if($role==='accreditation_partner'){
+        $active=$pdo->prepare("SELECT 1 FROM platform_authority_grants WHERE user_id=UNHEX(:u) AND authority='cpd_accreditor' AND professional_body='SACAP' AND revoked_at IS NULL");$active->execute(['u'=>$id]);
+        if(!$active->fetchColumn())$pdo->prepare("INSERT INTO platform_authority_grants(id,user_id,authority,professional_body,organisation_id,reason) VALUES(UNHEX(:id),UNHEX(:u),'cpd_accreditor','SACAP',UNHEX(:o),'Local browser certification fixture.')")->execute(['id'=>Identifier::generate(),'u'=>$id,'o'=>$organisation]);
+        continue;
+    }
     if(!in_array($role,['platform_admin','learner'],true))$service->assignParticipationRole($organisation,$users['platform_admin'],'owner',$id,['participationRole'=>$role,'reason'=>'Local browser certification fixture.','humanConfirmed'=>true]);
 }
 echo json_encode(['organisationId'=>$organisation,'users'=>$users],JSON_THROW_ON_ERROR).PHP_EOL;

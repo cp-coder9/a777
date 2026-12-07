@@ -11,6 +11,9 @@ use Architex\Tests\Support\MariaDbTestCase;
 
 final class CPDAssessmentServiceTest extends MariaDbTestCase
 {
+    /** ARC-1: accreditation decisions and publishing come from a platform-granted CPD accreditor, not the tenant owner. */
+    private string $partner = '';
+
     public function testAccreditedPaidAssessmentProducesAResearchBackedImmutableRecord(): void
     {
         [$organisation, $admin, $learner] = $this->tenant();
@@ -52,12 +55,12 @@ final class CPDAssessmentServiceTest extends MariaDbTestCase
             'professionalBody'=>'SACAP', 'connectorMode'=>'document_export', 'requestedCategory'=>'category_1',
             'requestedCredits'=>'0.1', 'providerName'=>'CPD Central', 'humanConfirmed'=>true,
         ]);
-        $application = $service->decideAccreditation($organisation, $admin, 'owner', $application['id'], [
+        $application = $service->decideAccreditation($organisation, $this->partner, 'member', $application['id'], [
             'decision'=>'accredited', 'approvedCategory'=>'category_1', 'approvedCredits'=>'0.1',
             'reference'=>'CPD-2026-001', 'validFrom'=>'2026-08-01', 'validUntil'=>'2027-07-31',
             'reason'=>'Accreditation evidence reviewed.', 'humanConfirmed'=>true,
         ]);
-        $course = $service->publishCourse($organisation, $admin, 'owner', $application['id'], [
+        $course = $service->publishCourse($organisation, $this->partner, 'member', $application['id'], [
             'priceCents'=>5000, 'currency'=>'ZAR', 'commercialModel'=>'webinar_addon', 'humanConfirmed'=>true,
         ]);
         self::assertSame('live', $course['status']);
@@ -165,8 +168,8 @@ final class CPDAssessmentServiceTest extends MariaDbTestCase
         ]);
         $service->reviewAssessment($organisation,$admin,'owner',$auto['id'],['decision'=>'approved_for_accreditation','reason'=>'Checked source and answers.','humanConfirmed'=>true]);
         $autoApplication=$service->createAccreditationApplication($organisation,$admin,'owner',$auto['id'],['professionalBody'=>'SACAP','connectorMode'=>'document_export','requestedCategory'=>'category_1','requestedCredits'=>'0.1','providerName'=>'CPD Central','humanConfirmed'=>true]);
-        $service->decideAccreditation($organisation,$admin,'owner',$autoApplication['id'],['decision'=>'accredited','approvedCategory'=>'category_1','approvedCredits'=>'0.1','reference'=>'CPD-AUTO-002','validFrom'=>date('Y-m-d',strtotime('-1 day')),'validUntil'=>date('Y-m-d',strtotime('+1 year')),'reason'=>'Evidence verified.','humanConfirmed'=>true]);
-        $autoCourse=$service->publishCourse($organisation,$admin,'owner',$autoApplication['id'],['priceCents'=>0,'currency'=>'ZAR','commercialModel'=>'free_funnel','humanConfirmed'=>true]);
+        $service->decideAccreditation($organisation,$this->partner,'member',$autoApplication['id'],['decision'=>'accredited','approvedCategory'=>'category_1','approvedCredits'=>'0.1','reference'=>'CPD-AUTO-002','validFrom'=>date('Y-m-d',strtotime('-1 day')),'validUntil'=>date('Y-m-d',strtotime('+1 year')),'reason'=>'Evidence verified.','humanConfirmed'=>true]);
+        $autoCourse=$service->publishCourse($organisation,$this->partner,'member',$autoApplication['id'],['priceCents'=>0,'currency'=>'ZAR','commercialModel'=>'free_funnel','humanConfirmed'=>true]);
         $service->createFreeEntitlement($organisation,$learner,'member',$autoCourse['id']);
         $autoAttempt=$service->startAttempt($organisation,$learner,'member',$autoCourse['id']);
         $autoResult=$service->submitAttempt($organisation,$learner,'member',$autoAttempt['id'],['answers'=>[['questionId'=>$auto['questions'][0]['id'],'selectedOptionIds'=>[$auto['questions'][0]['options'][0]['id']]]],'humanConfirmed'=>true]);
@@ -365,12 +368,12 @@ final class CPDAssessmentServiceTest extends MariaDbTestCase
             'professionalBody' => $professionalBody, 'connectorMode' => 'document_export', 'providerName' => 'Accreditation Partner',
             'requestedCategory' => 'engineering_category_1_developmental_activity', 'requestedCredits' => '0.1', 'humanConfirmed' => true,
         ]);
-        $application = $service->decideAccreditation($organisation, $admin, 'owner', $application['id'], [
+        $application = $service->decideAccreditation($organisation, $this->partner, 'member', $application['id'], [
             'decision' => 'accredited', 'approvedCategory' => 'engineering_category_1_developmental_activity', 'approvedCredits' => '0.1',
             'reference' => 'ECSA-ELIGIBILITY-1', 'validFrom' => '2026-01-01', 'validUntil' => '2027-12-31',
             'reason' => 'Accreditation evidence recorded.', 'humanConfirmed' => true,
         ]);
-        return $service->publishCourse($organisation, $admin, 'owner', $application['id'], [
+        return $service->publishCourse($organisation, $this->partner, 'member', $application['id'], [
             'priceCents' => 0, 'currency' => 'ZAR', 'commercialModel' => 'free_funnel', 'humanConfirmed' => true,
         ]);
     }
@@ -417,6 +420,12 @@ final class CPDAssessmentServiceTest extends MariaDbTestCase
         foreach ([[$admin,'admin-cpd@example.test','owner'],[$learner,'learner-cpd@example.test','member']] as [$user,$email,$role]) {
             $this->pdo->prepare("INSERT INTO users(id,email,password_hash,status,email_verified_at) VALUES(UNHEX(:id),:email,'hash','active',UTC_TIMESTAMP(6))")->execute(['id'=>$user,'email'=>$email]);
             $this->pdo->prepare("INSERT INTO organisation_memberships(id,organisation_id,user_id,role,status) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:u),:role,'active')")->execute(['id'=>Identifier::generate(),'o'=>$organisation,'u'=>$user,'role'=>$role]);
+        }
+        $this->partner=Identifier::generate();
+        $this->pdo->prepare("INSERT INTO users(id,email,password_hash,status,email_verified_at) VALUES(UNHEX(:id),'partner-cpd@example.test','hash','active',UTC_TIMESTAMP(6))")->execute(['id'=>$this->partner]);
+        $this->pdo->prepare("INSERT INTO organisation_memberships(id,organisation_id,user_id,role,status) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:u),'member','active')")->execute(['id'=>Identifier::generate(),'o'=>$organisation,'u'=>$this->partner]);
+        foreach (['SACAP','ECSA'] as $body) {
+            $this->pdo->prepare("INSERT INTO platform_authority_grants(id,user_id,authority,professional_body,reason) VALUES(UNHEX(:id),UNHEX(:u),'cpd_accreditor',:body,'Test accreditation partner')")->execute(['id'=>Identifier::generate(),'u'=>$this->partner,'body'=>$body]);
         }
         return [$organisation,$admin,$learner];
     }
