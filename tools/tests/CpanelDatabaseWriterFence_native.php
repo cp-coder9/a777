@@ -4,7 +4,7 @@ require dirname(__DIR__) . '/CpanelDatabaseWriterFence.php';
 // SYNTHETIC authentication receipts only; real SQL on the owned scratch server.
 $root = new PDO('mysql:host=127.0.0.1;port=3398', 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $server = $root->query('SELECT @@datadir d, @@port p')->fetch(PDO::FETCH_ASSOC);
-if ((int)$server['p'] !== 3398 || str_replace('\\', '/', $server['d']) !== 'E:/a777/.private/role-validation-db-20260917/') throw new RuntimeException('Owned datadir guard failed');
+if ((int)$server['p'] !== 3398 || str_replace('\\', '/', $server['d']) !== str_replace('\\', '/', rtrim((string)(getenv('A777_ROLE_VALIDATION_DATADIR') ?: dirname(__DIR__, 2) . '/.private/role-validation-db-20260917'), '/\\') . '/')) throw new RuntimeException('Owned datadir guard failed');
 $db = 'architex_taskdbfence_' . bin2hex(random_bytes(4)) . '_test';
 $user = 'archite4_' . bin2hex(random_bytes(16));
 $password = bin2hex(random_bytes(24));

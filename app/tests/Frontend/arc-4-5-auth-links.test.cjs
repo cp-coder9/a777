@@ -3,8 +3,8 @@
 // Runs the real public-access.js in Chromium against a fixture transport; no live API is contacted.
 // ARCHITEX_PLAYWRIGHT / ARCHITEX_BROWSER_CHANNEL override the default Windows workstation paths.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {chromium}=require(process.env.ARCHITEX_PLAYWRIGHT||'E:/a777/tools/v1-clone/node_modules/playwright');
-const channel=process.env.ARCHITEX_BROWSER_CHANNEL===undefined?'msedge':(process.env.ARCHITEX_BROWSER_CHANNEL||undefined);
+const {chromium}=require(process.env.ARCHITEX_PLAYWRIGHT||require('node:path').resolve(__dirname,'../../../tools/v1-clone/node_modules/playwright'));
+const channel=process.env.ARCHITEX_BROWSER_CHANNEL===undefined?(process.platform==='win32'?'msedge':undefined):(process.env.ARCHITEX_BROWSER_CHANNEL||undefined);
 const pub=path.resolve(__dirname,'../../public');
 const shellHtml='<html data-access-state="checking-session"><head></head><body><section id="publicAccess" class="public-access"><div id="publicAuthMount" class="public-auth-mount" hidden></div></section><div id="app" inert></div></body></html>';
 

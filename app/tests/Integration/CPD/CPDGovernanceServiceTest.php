@@ -20,7 +20,7 @@ final class CPDGovernanceServiceTest extends MariaDbTestCase
         foreach (['learner','content_creator','cpd_reviewer','accreditation_partner'] as $participationRole) {
             $this->saveLearnerProfile($service, $organisation, $users[$participationRole], $participationRole);
         }
-        $service->saveProfile($organisation, $users['platform_admin'], 'owner', $this->profile('platform_admin'));
+        $service->saveProfile($organisation, $users['platform_admin'], 'owner', $this->profile('learner'));
 
         foreach (['content_creator','cpd_reviewer','accreditation_partner'] as $participationRole) {
             $assigned = $service->assignParticipationRole(
@@ -114,7 +114,7 @@ final class CPDGovernanceServiceTest extends MariaDbTestCase
         };
         $service = new CPDAssessmentService($this->pdo, $model);
         $this->saveLearnerProfile($service, $organisation, $users['learner'], 'learner');
-        $service->saveProfile($organisation, $users['platform_admin'], 'owner', $this->profile('platform_admin'));
+        $service->saveProfile($organisation, $users['platform_admin'], 'owner', $this->profile('learner'));
         $this->saveLearnerProfile($service, $organisation, $users['content_creator'], 'content_creator');
         $service->assignParticipationRole($organisation, $users['platform_admin'], 'owner', $users['content_creator'], [
             'participationRole'=>'content_creator','reason'=>'Approved lecturer.','humanConfirmed'=>true,
@@ -147,7 +147,7 @@ final class CPDGovernanceServiceTest extends MariaDbTestCase
     {
         [$organisation, $users] = $this->tenantWithRoles();
         $service = new CPDAssessmentService($this->pdo);
-        $service->saveProfile($organisation, $users['platform_admin'], 'owner', $this->profile('platform_admin'));
+        $service->saveProfile($organisation, $users['platform_admin'], 'owner', $this->profile('learner'));
         $content = $service->createContent($organisation, $users['platform_admin'], 'owner', $this->content());
         $this->expectReason('cpd_ai_generation_integration_required', fn() => $service->generateAssessmentDraft(
             $organisation,
@@ -168,6 +168,8 @@ final class CPDGovernanceServiceTest extends MariaDbTestCase
             $user=Identifier::generate();$users[$participationRole]=$user;$membershipRole=$participationRole==='platform_admin'?'owner':'member';
             $this->pdo->prepare("INSERT INTO users(id,email,password_hash,status,email_verified_at) VALUES(UNHEX(:id),:email,'hash','active',UTC_TIMESTAMP(6))")->execute(['id'=>$user,'email'=>$participationRole.'-'.$user.'@example.test']);
             $this->pdo->prepare("INSERT INTO organisation_memberships(id,organisation_id,user_id,role,status) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:u),:role,'active')")->execute(['id'=>Identifier::generate(),'o'=>$organisation,'u'=>$user,'role'=>$membershipRole]);
+            // ARC-1: platform and elevated CPD authority come from platform_roles, not the tenant role.
+            if (in_array($participationRole, ['platform_admin','cpd_reviewer','accreditation_partner'], true)) $this->grantPlatformRole($user, $participationRole);
         }
         return [$organisation,$users];
     }

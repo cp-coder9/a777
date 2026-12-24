@@ -13,6 +13,10 @@ final class PackLedgerBuilderTest extends TestCase
 {
     public function testEveryRequirementStartsNotImplementedAndDuplicatePackTenIsRetained(): void
     {
+        // The requirement packs are source material kept outside the repo. Without them there is nothing to ledger.
+        if (!is_dir(dirname(__DIR__, 3) . '/packs')) {
+            self::markTestSkipped('Requirement packs directory (/packs) is not in this checkout.');
+        }
         $ledger = (new PackLedgerBuilder())->build(dirname(__DIR__, 3) . '/packs');
 
         self::assertNotEmpty($ledger['sources']);

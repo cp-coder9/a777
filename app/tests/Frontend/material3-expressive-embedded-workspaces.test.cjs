@@ -1,11 +1,11 @@
 'use strict';
 // Real production shell and original SOURCES; transport is test-only, not backend proof.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
-const {chromium}=require('E:/a777/tools/v1-clone/node_modules/playwright');
+const {chromium}=require(require('node:path').resolve(__dirname,'../../../tools/v1-clone/node_modules/playwright'));
 const root=path.resolve(__dirname,'../../..'),publicRoot=path.join(root,'app/public');
 const project='a'.repeat(32),organisation='b'.repeat(32);
 let browser;
-test.before(async()=>{browser=await chromium.launch({headless:true,channel:'msedge'});});
+test.before(async()=>{browser=await chromium.launch({headless:true,channel:(process.platform==='win32'?'msedge':undefined)});});
 test.after(async()=>{await browser?.close();});
 // Reuse the full-shell fixture's actual registry and routing contract without importing its tests.
 function metadata(role){return JSON.parse(cp.execFileSync('php',['-r','$root=$argv[1];spl_autoload_register(static function(string $class)use($root):void{if(str_starts_with($class,"Architex\\\\"))require $root."/app/src/".str_replace("\\\\","/",substr($class,strlen("Architex\\\\"))).".php";});print(json_encode(Architex\\Platform\\Toolbox\\ProductionToolRegistry::workspaceCatalogue($argv[2],"architect")));',root,role],{encoding:'utf8'}));}
@@ -74,7 +74,7 @@ for(const tool of ['bom','safety','xa'])test('actual '+tool+' frame mounts scope
  if(tool==='safety')assert.equal(await frame.locator('form.work-permit-form').evaluate(el=>el.hidden),true);
  const tabs=page.locator('#navigator button[onclick="setToolTab(1)"]');if(await tabs.count()){await tabs.click();await page.waitForSelector('#toolFrame[data-v1-clone-adapter="ready"]');assert.equal(await page.frameLocator('#toolFrame').locator('body[data-architex-m3-embedded]').count(),1);}
  console.log('BASELINE '+tool+' '+JSON.stringify({...after,scripts:after.scripts.length}));
- const dir='E:/Hermes/home/cache/scratch';await page.screenshot({path:path.join(dir,'material3-embedded-'+tool+'.png')});assert.deepEqual(errors,[]);
+ const dir=require('node:os').tmpdir();await page.screenshot({path:path.join(dir,'material3-embedded-'+tool+'.png')});assert.deepEqual(errors,[]);
 });
 test('source preparation preserves a literal head-close in scripts and doctype',async t=>{
  const {page}=await fixture(t);const result=await page.evaluate(()=>{
@@ -124,7 +124,7 @@ test('active legacy workspace only is marked and component styles do not recolou
   assert.deepEqual(await button.evaluate(el=>{const s=getComputedStyle(el);return {font:s.fontFamily,color:s.color,background:s.backgroundColor};}),before);
   await page.locator('link[href$="material3-embedded-workspaces.css"]').evaluate(el=>el.sheet.disabled=false);
   assert.equal(await page.locator('.brand img').getAttribute('src'),logoBefore);
-  await page.screenshot({path:path.join('E:/Hermes/home/cache/scratch','material3-legacy-'+tool+'.png')});
+  await page.screenshot({path:path.join(require('node:os').tmpdir(),'material3-legacy-'+tool+'.png')});
   console.log('BASELINE legacy '+tool+' '+JSON.stringify(before));
  }
 });

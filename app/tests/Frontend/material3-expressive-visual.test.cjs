@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const {fixture}=require('./material3-expressive-brand.test.cjs');
-const output='E:/Hermes/home/cache/scratch/material3expressive-foundation';
+const output=require('node:path').join(require('node:os').tmpdir(),'material3expressive-foundation');
 async function hit(locator){assert.ok(await locator.evaluate(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&r.left>=0&&r.right<=innerWidth&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),'actual control must be visible and unobstructed');}
 test('390px header keeps role lens and right controls keyboard and pointer reachable',async t=>{
  const {page,errors}=await fixture(t,{viewport:{width:390,height:1000}});

@@ -14,7 +14,10 @@ final class ProfessionalVerificationTest extends MariaDbTestCase
     public function testPublishesSafeDirectoryProfileAndPreservesVerificationGrades(): void
     {
         [$organisationId, $ownerId] = $this->seedTenant('trust-alpha');
-        $reviewerId = $this->seedMember($organisationId, 'trust-alpha-reviewer', 'admin');
+        // ARC-3: the reviewer is an independent platform trust verifier in another organisation.
+        [$verifierOrganisationId, $reviewerId] = $this->seedTenant('trust-alpha-verifier');
+        $this->grantPlatformRole($reviewerId, 'trust_verifier');
+        $tenantAdminId = $this->seedMember($organisationId, 'trust-alpha-admin', 'admin');
         $service = new VerificationService($this->pdo);
         $evidenceFileId = $this->seedEvidenceFile($organisationId, $ownerId);
 
@@ -38,10 +41,23 @@ final class ProfessionalVerificationTest extends MariaDbTestCase
         ]);
 
         self::assertSame('document_uploaded', $verification['grade']);
-        $queue=$service->reviewQueue($organisationId,$reviewerId);
+        try {
+            $service->review($organisationId, $tenantAdminId, $verification['id'], ['decision' => 'manually_reviewed', 'note' => 'Colleague approval.']);
+            self::fail('A firm admin must not approve a colleague.');
+        } catch (TrustException $exception) {
+            self::assertSame('review_permission_denied', $exception->reason);
+        }
+        try {
+            $service->review($verifierOrganisationId, $reviewerId, $verification['id'], ['decision' => 'manually_reviewed']);
+            self::fail('A review must store its evidence.');
+        } catch (TrustException $exception) {
+            self::assertSame('review_evidence_required', $exception->reason);
+        }
+        $queue=$service->reviewQueue($verifierOrganisationId,$reviewerId);
         self::assertCount(1,$queue);
         self::assertSame($ownerId,$queue[0]['subject_user_id']);
-        $reviewed = $service->review($organisationId, $reviewerId, $verification['id'], [
+        self::assertSame($organisationId,$queue[0]['subject_organisation_id']);
+        $reviewed = $service->review($verifierOrganisationId, $reviewerId, $verification['id'], [
             'decision' => 'manually_reviewed',
             'note' => 'Registration document inspected.',
         ]);
@@ -60,7 +76,9 @@ final class ProfessionalVerificationTest extends MariaDbTestCase
     public function testRequiresPopiaMetadataAndNeverUpgradesExternalStatusWithoutProviderEvidence(): void
     {
         [$organisationId, $ownerId] = $this->seedTenant('trust-beta');
-        $reviewerId = $this->seedMember($organisationId, 'trust-beta-reviewer', 'admin');
+        [$verifierOrganisationId, $reviewerId] = $this->seedTenant('trust-beta-verifier');
+        $this->grantPlatformRole($reviewerId, 'trust_verifier');
+        $this->grantPlatformRole($ownerId, 'trust_verifier');
         $service = new VerificationService($this->pdo);
 
         try {
@@ -96,14 +114,14 @@ final class ProfessionalVerificationTest extends MariaDbTestCase
             'retentionUntil' => '2031-08-27',
         ]);
         try {
-            $service->review($organisationId, $ownerId, $verification['id'], ['decision' => 'manually_reviewed']);
+            $service->review($organisationId, $ownerId, $verification['id'], ['decision' => 'manually_reviewed', 'note' => 'Own record.']);
             self::fail('A subject must not review their own verification.');
         } catch (TrustException $exception) {
             self::assertSame('self_review_forbidden', $exception->reason);
         }
         $this->expectException(TrustException::class);
         $this->expectExceptionMessage('external_provider_evidence_required');
-        $service->review($organisationId, $reviewerId, $verification['id'], ['decision' => 'externally_verified']);
+        $service->review($verifierOrganisationId, $reviewerId, $verification['id'], ['decision' => 'externally_verified']);
     }
 
     public function testReviewAndReadAreTenantScopedAndExpiredEvidenceIsLabelled(): void
@@ -123,12 +141,20 @@ final class ProfessionalVerificationTest extends MariaDbTestCase
         ]);
         self::assertSame('expired', $service->listForUser($organisationId, $ownerId)[0]['effectiveGrade']);
 
+        // Another firm's owner without the platform role cannot review.
+        try {
+            $service->review($otherOrganisationId, $otherOwnerId, $verification['id'], ['decision' => 'manually_reviewed', 'note' => 'Must not cross tenant boundary.']);
+            self::fail('A tenant owner is not a trust verifier.');
+        } catch (TrustException $exception) {
+            self::assertSame('review_permission_denied', $exception->reason);
+        }
+        // A trust verifier who belongs to the subject's own firm cannot review it either.
+        $colleagueId = $this->seedMember($organisationId, 'trust-gamma-colleague', 'member');
+        $this->grantPlatformRole($colleagueId, 'trust_verifier');
+        self::assertSame([], $service->reviewQueue($organisationId, $colleagueId));
         $this->expectException(TrustException::class);
-        $this->expectExceptionMessage('verification_not_found');
-        $service->review($otherOrganisationId, $otherOwnerId, $verification['id'], [
-            'decision' => 'manually_reviewed',
-            'note' => 'Must not cross tenant boundary.',
-        ]);
+        $this->expectExceptionMessage('same_organisation_review_forbidden');
+        $service->review($organisationId, $colleagueId, $verification['id'], ['decision' => 'manually_reviewed', 'note' => 'Colleague.']);
     }
 
     /** @return array{string,string} */

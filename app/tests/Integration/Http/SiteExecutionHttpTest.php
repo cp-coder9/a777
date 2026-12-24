@@ -48,6 +48,10 @@ final class SiteExecutionHttpTest extends MariaDbTestCase
 
         $memberSession = $sessions->rotate($memberId);
         $memberHeaders = ['Cookie' => 'architex_session='.$memberSession->token, 'X-Organisation-Id' => $organisationId, 'X-CSRF-Token' => $memberSession->csrfToken];
+        // ARC-2: a member who is not on the project team gets the same 404 as a missing project, also through a child id.
+        self::assertSame(404, $kernel->handle($this->json('POST', '/api/v1/site-instructions/'.$instructionId.'/issue', $memberHeaders, ['humanConfirmed' => true, 'reason' => 'Not on team.']))->status());
+        self::assertSame(404, $kernel->handle(Request::json('GET', '/api/v1/projects/'.$projectId.'/site-execution-workspace', $memberHeaders))->status());
+        $this->addToProjectTeam($organisationId, $projectId, $memberId, $ownerId);
         $denied = $kernel->handle($this->json('POST', '/api/v1/site-instructions/'.$instructionId.'/issue', $memberHeaders, [
             'humanConfirmed' => true, 'reason' => 'General member attempts formal issue.',
         ]));

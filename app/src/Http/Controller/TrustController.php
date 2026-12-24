@@ -68,7 +68,7 @@ final readonly class TrustController
         } catch (TrustException $exception) {
             $status = match ($exception->reason) {
                 'verification_not_found','evidence_file_not_found','membership_not_found' => 404,
-                'review_permission_denied' => 403,
+                'review_permission_denied','same_organisation_review_forbidden','self_review_forbidden' => 403,
                 default => 422,
             };
             return Response::error($status, $exception->reason, 'The trust workflow request could not be completed.');

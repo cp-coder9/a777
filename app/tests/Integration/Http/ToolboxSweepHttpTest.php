@@ -1,0 +1,110 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Architex\Tests\Integration\Http;
+
+use Architex\Http\AuthenticationKernelFactory;
+use Architex\Http\Request;
+use Architex\Platform\Identity\Identifier;
+use Architex\Platform\Identity\PasswordResetNotifier;
+use Architex\Platform\Identity\RegistrationNotifier;
+use Architex\Platform\Identity\SessionService;
+use Architex\Tests\Support\MariaDbTestCase;
+
+/**
+ * Tools module (missed in the first audit): every tool the toolbox lists is run through the real HTTP
+ * kernel with input built from its own inputSchema, saved against a project, read back, exported and
+ * each export downloaded and checked against its stored hash. Tools whose schema needs a governed source
+ * (fees, compliance, engineering rule versions) are listed and must answer with a clean 4xx, never a 500.
+ * A JSON report of every tool's result is written to ARCHITEX_TOOL_SWEEP_REPORT when set.
+ */
+final class ToolboxSweepHttpTest extends MariaDbTestCase
+{
+    public function testEveryListedToolRunsSavesExportsAndNeverServerErrors(): void
+    {
+        $notifier = new class implements RegistrationNotifier, PasswordResetNotifier { public function isAvailable(): bool { return false; } public function send(string $email, string $token, string $expiresAt): void {} };
+        $kernel = (new AuthenticationKernelFactory($this->pdo, $notifier, $notifier))->create();
+        $org = Identifier::generate(); $owner = Identifier::generate();
+        $this->pdo->prepare("INSERT INTO organisations(id,name,slug,status) VALUES(UNHEX(:id),'Tool sweep firm',:s,'active')")->execute(['id'=>$org,'s'=>'sweep-'.substr($org,0,10)]);
+        $this->pdo->prepare("INSERT INTO users(id,email,password_hash,status,email_verified_at) VALUES(UNHEX(:id),:e,'test-fixture-not-a-login','active',UTC_TIMESTAMP(6))")->execute(['id'=>$owner,'e'=>'sweep-'.substr($org,0,8).'@example.test']);
+        $this->pdo->prepare("INSERT INTO organisation_memberships(id,organisation_id,user_id,role,status) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:u),'owner','active')")->execute(['id'=>Identifier::generate(),'o'=>$org,'u'=>$owner]);
+        $s = (new SessionService($this->pdo))->rotate($owner);
+        $h = ['Cookie'=>'architex_session='.$s->token,'X-Organisation-Id'=>$org,'X-CSRF-Token'=>$s->csrfToken];
+        $project = $kernel->handle($this->post('/api/v1/projects', $h, ['projectCode'=>'SWEEP-1','projectName'=>'Tool sweep','clientName'=>'Synthetic','municipality'=>'Synthetic','propertyReference'=>'Synthetic','propertyUse'=>'Residential','landUseNotes'=>'Synthetic','leadProfessionalRole'=>'architect']));
+        self::assertSame(201, $project->status(), $project->body());
+        $projectId = (string)$project->json()["data"]["projectId"];
+
+        $definitions = $kernel->handle(Request::json('GET', '/api/v1/toolbox/definitions', $h));
+        self::assertSame(200, $definitions->status(), $definitions->body());
+        $tools = $definitions->json()['data'];
+        self::assertGreaterThan(30, count($tools));
+        $catalogue = $kernel->handle(Request::json('GET', '/api/v1/tools', $h));
+        self::assertSame(200, $catalogue->status(), $catalogue->body());
+
+        $report = [];
+        $serverErrors = [];
+        foreach ($tools as $tool) {
+            $id = (string)$tool['id'];
+            $input = [];
+            $generic = true;
+            foreach ((array)($tool['inputSchema'] ?? []) as $field => $type) {
+                $value = $this->sample((string)$field, (string)$type);
+                if ($value === null) { $generic = false; continue; }
+                $input[$field] = $value;
+            }
+            $run = $kernel->handle($this->post('/api/v1/toolbox/runs', $h, ['toolId'=>$id,'input'=>$input,'assignment'=>['mode'=>'internal_project','projectId'=>$projectId],'issueImmediately'=>false]));
+            $row = ['tool'=>$id,'name'=>$tool['name'] ?? '','status'=>$run->status()];
+            if ($run->status() >= 500) $serverErrors[] = $id.': '.$run->body();
+            if ($run->status() === 200 || $run->status() === 201) {
+                $runId = $run->json()['data']['id'];
+                $get = $kernel->handle(Request::json('GET', '/api/v1/toolbox/runs/'.$runId, $h));
+                $exports = $kernel->handle(Request::json('GET', '/api/v1/toolbox/runs/'.$runId.'/exports', $h));
+                self::assertSame(200, $exports->status(), $id.' exports: '.$exports->body());
+                $row['exports'] = [];
+                foreach ($exports->json()['data'] as $export) {
+                    $download = $kernel->handle(Request::json('GET', '/api/v1/toolbox/exports/'.$export['id'], $h));
+                    self::assertSame(200, $download->status(), $id.' download '.$export['mime_type']);
+                    self::assertSame($export['sha256'], hash('sha256', $download->body()), $id.' '.$export['mime_type'].' hash');
+                    self::assertGreaterThan(0, strlen($download->body()));
+                    $row['exports'][] = $export['mime_type'];
+                }
+                $row['readBack'] = $get->status();
+            } else {
+                $row['error'] = $run->json()['error']['code'] ?? substr($run->body(), 0, 120);
+                $row['needsGovernedInput'] = !$generic;
+            }
+            $report[] = $row;
+        }
+        $path = getenv('ARCHITEX_TOOL_SWEEP_REPORT');
+        if (is_string($path) && $path !== '') file_put_contents($path, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        self::assertSame([], $serverErrors, 'No tool may answer with a server error.');
+        $generic = array_filter($report, static fn (array $r): bool => !isset($r['needsGovernedInput']) || $r['needsGovernedInput'] === false);
+        $failedGeneric = array_values(array_filter($generic, static fn (array $r): bool => !in_array($r['status'], [200, 201], true)));
+        self::assertSame([], $failedGeneric, 'Every tool with a plain input schema must run with valid input.');
+    }
+
+    private function sample(string $field, string $type): mixed
+    {
+        return match ($type) {
+            'string' => 'Synthetic '.$field,
+            'optional_string' => 'Synthetic '.$field,
+            'text' => 'Synthetic '.$field.' for the tool sweep.',
+            'lines' => ['Synthetic line one', 'Synthetic line two'],
+            'date' => gmdate('Y-m-d', time() + 86400 * (str_contains(strtolower($field), 'start') || str_contains(strtolower($field), 'from') ? 1 : 10)),
+            'money' => 12500.5,
+            'percentage' => 12.5,
+            'positive_number' => 8,
+            'non_negative_number' => 4,
+            'integer' => 3,
+            'boolean' => true,
+            default => null,
+        };
+    }
+
+    /** @param array<string,string> $headers @param array<string,mixed> $body */
+    private function post(string $path, array $headers, array $body): Request
+    {
+        return Request::json('POST', $path, $headers + ['Content-Type'=>'application/json'], json_encode($body, JSON_THROW_ON_ERROR));
+    }
+}

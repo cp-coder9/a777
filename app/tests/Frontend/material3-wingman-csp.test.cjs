@@ -1,7 +1,7 @@
 'use strict';
 // Production entry and original sources; intercepted transport is MOCK evidence, not native backend proof.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),cp=require('node:child_process');
-const {chromium}=require('E:/a777/tools/v1-clone/node_modules/playwright');
+const {chromium}=require(require('node:path').resolve(__dirname,'../../../tools/v1-clone/node_modules/playwright'));
 const root=path.resolve(__dirname,'../../..'),publicRoot=path.join(root,'app/public');
 const runtime=fs.readFileSync(path.join(publicRoot,'assets/v1-clone/js/runtime.js'),'utf8');
 const wingman=fs.readFileSync(path.join(publicRoot,'assets/v1-clone/js/modules/wingman.js'),'utf8');
@@ -48,7 +48,7 @@ for(const reason of ['detached','replaced','disposed'])test('Wingman does not mo
  assert.equal(typeof ready,'function','parser wait must be registered');ready();assert.equal(await pending,false);controller.dispose();
 });
 let browser;
-test.before(async()=>{browser=await chromium.launch({headless:true,channel:'msedge'});});
+test.before(async()=>{browser=await chromium.launch({headless:true,channel:(process.platform==='win32'?'msedge':undefined)});});
 test.after(async()=>{await browser?.close();});
 const project='a'.repeat(32),organisation='b'.repeat(32);
 function metadata(){return JSON.parse(cp.execFileSync('php',['-r','$root=$argv[1];spl_autoload_register(static function(string $class)use($root):void{if(str_starts_with($class,"Architex\\\\"))require $root."/app/src/".str_replace("\\\\","/",substr($class,strlen("Architex\\\\"))).".php";});print(json_encode(Architex\\Platform\\Toolbox\\ProductionToolRegistry::workspaceCatalogue("owner","architect")));',root],{encoding:'utf8'}));}

@@ -63,6 +63,7 @@ if ($isAppRoute) {
     header("Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
     header('Referrer-Policy: strict-origin-when-cross-origin');
     header('X-Content-Type-Options: nosniff');
+    header('Strict-Transport-Security: max-age=31536000');
     require __DIR__ . '/app.php';
     return;
 }
@@ -82,8 +83,11 @@ try {
     $readiness = new ReadinessController(
         static fn (): bool => (int)$pdo->query('SELECT 1')->fetchColumn() === 1,
         static fn (): bool => (new MigrationRunner($pdo, $migrations))->status()->isCurrent(),
-        static fn (): bool => (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('scheduled_jobs','scheduled_job_deduplication_keys')")->fetchColumn() === 2,
+        static fn (): bool => (new \Architex\Platform\Jobs\JobsHealth($pdo))->isReady(),
         static fn (): bool => $runtime->isReady(),
+        static fn (): bool => (new \Architex\Platform\Legal\LegalAcceptanceService($pdo))->hasActiveSignupNotices(),
+        static fn (Request $request): bool => $request->attribute('identity') instanceof \Architex\Platform\Identity\AuthenticatedIdentity
+            && (new \Architex\Platform\Authorization\PlatformRoleService($pdo))->isPlatformAdmin($request->attribute('identity')->userId),
     );
     $fileStorageRoot = is_string($environment['FILE_STORAGE_PATH'] ?? null) && trim($environment['FILE_STORAGE_PATH']) !== '' ? trim($environment['FILE_STORAGE_PATH']) : null;
     $kernel = (new AuthenticationKernelFactory($pdo, $runtime->registrationNotifier, $runtime->passwordResetNotifier, $readiness, $fileStorageRoot, $config->appMode, appUrl: $runtime->appUrl))->create();
@@ -91,7 +95,7 @@ try {
     $router = new Router();
     if ($request->path() === '/api/v1/readiness') {
         $unavailable = static fn (): bool => false;
-        $router->get('/api/v1/readiness', new ReadinessController($unavailable, $unavailable, $unavailable, $unavailable));
+        $router->get('/api/v1/readiness', new ReadinessController($unavailable, $unavailable, $unavailable, $unavailable, $unavailable));
     } else {
         $router->add($request->method(), $request->path(), static fn (Request $request): Response => Response::error(503, 'service_unavailable', 'The service is temporarily unavailable.'));
     }

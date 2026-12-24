@@ -2,11 +2,11 @@
 // Full-shell browser regression with explicitly test-only API transport fixtures.
 // This proves renderer/navigation integration, not database or external provider success.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
-const {chromium}=require('E:/a777/tools/v1-clone/node_modules/playwright');
+const {chromium}=require(require('node:path').resolve(__dirname,'../../../tools/v1-clone/node_modules/playwright'));
 const root=path.resolve(__dirname,'../../..'),publicRoot=path.join(root,'app/public');
 const project='a'.repeat(32),organisation='b'.repeat(32),verification='c'.repeat(32);
 let browser;
-test.before(async()=>{browser=await chromium.launch({headless:true,channel:'msedge'});});
+test.before(async()=>{browser=await chromium.launch({headless:true,channel:(process.platform==='win32'?'msedge':undefined)});});
 test.after(async()=>{await browser?.close();});
 function metadata(role){return JSON.parse(cp.execFileSync('php',['-r','$root=$argv[1];spl_autoload_register(static function(string $class)use($root):void{if(str_starts_with($class,"Architex\\\\"))require $root."/app/src/".str_replace("\\\\","/",substr($class,strlen("Architex\\\\"))).".php";});print(json_encode(Architex\\Platform\\Toolbox\\ProductionToolRegistry::workspaceCatalogue($argv[2],"architect")));',root,role],{encoding:'utf8'}));}
 async function fixture(t,role='owner',query=''){

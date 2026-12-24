@@ -91,6 +91,8 @@ final readonly class VerificationService
     /** @param array<string,mixed> $input @return array<string,mixed> */
     public function review(string $organisationId, string $reviewerId, string $verificationId, array $input): array
     {
+        // ARC-3: only an independent platform trust_verifier may review. $organisationId is the
+        // reviewer's own request context; the record is looked up by id across organisations.
         $this->assertReviewer($organisationId, $reviewerId);
         $decision = $input['decision'] ?? null;
         if (!is_string($decision) || !in_array($decision, self::REVIEW_DECISIONS, true)) throw new TrustException('invalid_review_decision');
@@ -98,14 +100,18 @@ final readonly class VerificationService
         $providerReference = $this->nullableText($input, 'providerReference', 180);
         if ($decision === 'externally_verified' && ($provider === null || $providerReference === null)) throw new TrustException('external_provider_evidence_required');
         $note = $this->optionalText($input, 'note', 4000);
+        // Store the evidence the decision rests on: a registration-body lookup reference or a written note.
+        if ($decision !== 'rejected' && trim($note) === '' && $providerReference === null) throw new TrustException('review_evidence_required');
 
         $this->pdo->beginTransaction();
         try {
-            $find = $this->pdo->prepare('SELECT kind,LOWER(HEX(user_id)) subject_user_id FROM verification_records WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:organisation_id) FOR UPDATE');
-            $find->execute(['id'=>$verificationId,'organisation_id'=>$organisationId]);
+            $find = $this->pdo->prepare('SELECT kind,LOWER(HEX(user_id)) subject_user_id,LOWER(HEX(organisation_id)) subject_organisation_id FROM verification_records WHERE id=UNHEX(:id) FOR UPDATE');
+            $find->execute(['id'=>$verificationId]);
             $record = $find->fetch();
             if (!is_array($record)) throw new TrustException('verification_not_found');
             if (hash_equals((string)$record['subject_user_id'], strtolower($reviewerId))) throw new TrustException('self_review_forbidden');
+            if ($this->isActiveMember((string)$record['subject_organisation_id'], $reviewerId)) throw new TrustException('same_organisation_review_forbidden');
+            $organisationId = (string)$record['subject_organisation_id'];
             $kind = (string)$record['kind'];
             $update = $this->pdo->prepare('UPDATE verification_records SET grade=:decision,provider=:provider,provider_reference=:provider_reference,reviewed_by=UNHEX(:reviewer),reviewed_at=UTC_TIMESTAMP(6) WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:organisation_id)');
             $update->execute(['decision'=>$decision,'provider'=>$provider,'provider_reference'=>$providerReference,'reviewer'=>$reviewerId,'id'=>$verificationId,'organisation_id'=>$organisationId]);
@@ -138,8 +144,9 @@ final readonly class VerificationService
     public function reviewQueue(string $organisationId, string $reviewerId): array
     {
         $this->assertReviewer($organisationId, $reviewerId);
-        $statement=$this->pdo->prepare("SELECT LOWER(HEX(v.id)) id,LOWER(HEX(v.user_id)) subject_user_id,u.email subject_email,v.kind,v.grade,v.registration_body,v.registration_number,LOWER(HEX(v.evidence_file_id)) evidence_file_id,v.provider,v.provider_reference,DATE_FORMAT(v.expires_on,'%Y-%m-%d') expires_on,v.created_at FROM verification_records v JOIN users u ON u.id=v.user_id WHERE v.organisation_id=UNHEX(:organisation_id) AND v.grade IN ('self_declared','document_uploaded') AND v.user_id<>UNHEX(:reviewer_id) ORDER BY v.created_at,v.id");
-        $statement->execute(['organisation_id'=>$organisationId,'reviewer_id'=>$reviewerId]);$rows=[];foreach($statement as$row){$row['effectiveGrade']=$this->effectiveGrade((string)$row['grade'],is_string($row['expires_on'])?$row['expires_on']:null);$rows[]=$row;}return$rows;
+        // Pending records from every organisation except those the verifier belongs to.
+        $statement=$this->pdo->prepare("SELECT LOWER(HEX(v.id)) id,LOWER(HEX(v.organisation_id)) subject_organisation_id,LOWER(HEX(v.user_id)) subject_user_id,u.email subject_email,v.kind,v.grade,v.registration_body,v.registration_number,LOWER(HEX(v.evidence_file_id)) evidence_file_id,v.provider,v.provider_reference,DATE_FORMAT(v.expires_on,'%Y-%m-%d') expires_on,v.created_at FROM verification_records v JOIN users u ON u.id=v.user_id WHERE v.grade IN ('self_declared','document_uploaded') AND v.user_id<>UNHEX(:reviewer_id) AND NOT EXISTS (SELECT 1 FROM organisation_memberships m WHERE m.organisation_id=v.organisation_id AND m.user_id=UNHEX(:reviewer_member) AND m.status='active') ORDER BY v.created_at,v.id");
+        $statement->execute(['reviewer_id'=>$reviewerId,'reviewer_member'=>$reviewerId]);$rows=[];foreach($statement as$row){$row['effectiveGrade']=$this->effectiveGrade((string)$row['grade'],is_string($row['expires_on'])?$row['expires_on']:null);$rows[]=$row;}return$rows;
     }
 
     /** @return array<string,mixed>|null */
@@ -182,9 +189,18 @@ final readonly class VerificationService
 
     private function assertReviewer(string $organisationId, string $userId): void
     {
-        $statement = $this->pdo->prepare("SELECT COUNT(*) FROM organisation_memberships WHERE organisation_id=UNHEX(:organisation_id) AND user_id=UNHEX(:user_id) AND status='active' AND role IN ('owner','admin')");
+        // ARC-3 / CORE-TRUST-01: a tenant owner or admin can no longer approve their own staff.
+        // Review needs the platform trust_verifier role (or platform_admin), granted outside any tenant.
+        $this->assertActiveMember($organisationId, $userId);
+        $platform = new \Architex\Platform\Authorization\PlatformRoleService($this->pdo);
+        if (!$platform->has($userId, 'trust_verifier') && !$platform->isPlatformAdmin($userId)) throw new TrustException('review_permission_denied');
+    }
+
+    private function isActiveMember(string $organisationId, string $userId): bool
+    {
+        $statement = $this->pdo->prepare("SELECT COUNT(*) FROM organisation_memberships WHERE organisation_id=UNHEX(:organisation_id) AND user_id=UNHEX(:user_id) AND status='active'");
         $statement->execute(['organisation_id'=>$organisationId,'user_id'=>$userId]);
-        if ((int)$statement->fetchColumn() !== 1) throw new TrustException('review_permission_denied');
+        return (int)$statement->fetchColumn() > 0;
     }
 
     private function evidenceExists(string $organisationId, string $userId, string $fileId): bool

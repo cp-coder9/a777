@@ -46,9 +46,9 @@ test('BoQ readback requires exact completed project run and rejects read-only wr
   await assert.rejects(a.saveBoq(input),/not verified/);f.state.readOnly=true;
   await assert.rejects(a.saveBoq(input),/Read-only/);assert.equal(f.calls.length,1);
 });
-const {chromium}=require('E:/a777/tools/v1-clone/node_modules/playwright');
+const {chromium}=require(require('node:path').resolve(__dirname,'../../../tools/v1-clone/node_modules/playwright'));
 let browser;
-test.before(async()=>{browser=await chromium.launch({headless:true,channel:'msedge'});});
+test.before(async()=>{browser=await chromium.launch({headless:true,channel:(process.platform==='win32'?'msedge':undefined)});});
 test.after(async()=>{await browser?.close();});
 function original(id){const match=source('reference-001.js').match(/const SOURCES\s*=\s*(\{[^\n]+\});/);return Buffer.from(JSON.parse(match[1])[id],'base64').toString();}
 async function pageFor(t,kind){
@@ -124,7 +124,7 @@ test('saved BoQ downloads the exact server advisory artifact without inventing a
   for(const [name,value] of Object.entries({title:'Measured export',currency:'ZAR',contingencyPercent:'0',description:'Measured line',quantity:'1',unit:'m2',rate:'0'}))await f.locator(`[name="${name}"]`).fill(value);
   await f.locator('[data-boq-form] button[type=submit]').click();await f.locator('[data-boq-history]').getByText('Measured line',{exact:false}).waitFor();
   const pending=page.waitForEvent('download',{timeout:20000});await f.getByRole('button',{name:'Download JSON',exact:true}).click();const download=await pending;
-  assert.equal(download.suggestedFilename(),'boq_takeoff-'+id+'.json');const output=path.join(process.env.TMPDIR||'E:/Hermes/home/cache/scratch','a777-roles-advisory-download-test.json');await download.saveAs(output);assert.equal(fs.readFileSync(output,'utf8'),'Synthetic advisory artifact only');fs.unlinkSync(output);
+  assert.equal(download.suggestedFilename(),'boq_takeoff-'+id+'.json');const output=path.join(process.env.TMPDIR||require('node:os').tmpdir(),'a777-roles-advisory-download-test.json');await download.saveAs(output);assert.equal(fs.readFileSync(output,'utf8'),'Synthetic advisory artifact only');fs.unlinkSync(output);
   // PDF is a supported server artifact; absence from this response must refuse
   // retrieval rather than manufacture a browser-side PDF.
   const before=await page.evaluate(()=>calls.length);let pdfDownloads=0;

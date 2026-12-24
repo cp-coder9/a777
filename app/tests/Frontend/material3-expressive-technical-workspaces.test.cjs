@@ -1,10 +1,10 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {chromium}=require('E:/a777/tools/v1-clone/node_modules/playwright');
+const {chromium}=require(require('node:path').resolve(__dirname,'../../../tools/v1-clone/node_modules/playwright'));
 const assets=path.resolve(__dirname,'../../public/assets/v1-clone');
 const source=n=>fs.readFileSync(path.join(assets,'js/modules',n+'.js'),'utf8');
 let browser;
-test.before(async()=>{browser=await chromium.launch({headless:true,channel:'msedge'});});
+test.before(async()=>{browser=await chromium.launch({headless:true,channel:(process.platform==='win32'?'msedge':undefined)});});
 test.after(async()=>{await browser?.close();});
 async function pageFor(t,width=390){const p=await browser.newPage({viewport:{width,height:900}});p.setDefaultTimeout(6000);t.after(()=>p.close());await p.setContent('<main id="main"></main>');const css=path.join(assets,'css/material3-technical-workspaces.css');if(fs.existsSync(css))await p.addStyleTag({path:css});return p;}
 async function calc(t,width){const p=await pageFor(t,width);await p.evaluate(()=>{window.calls=[];window.historyRows=[];const session={};window.context={getState:()=>({ready:true,session,organisationId:'b'.repeat(32),selectedProjectId:'a'.repeat(32)}),subscribe:()=>()=>{},write:async(url,body)=>{calls.push(body);if(window.fail)throw Error('Service unavailable');const record={id:'1',toolId:body.toolId,assignment:body.assignment,status:'completed',output:{advisoryOnly:true,flowM3s:0.1}};historyRows.push(record);return record;},read:async()=>historyRows};});await p.addScriptTag({path:path.join(assets,'js/adapters/site-tools.js')});await p.addScriptTag({content:source('calc-workspace')});await p.evaluate(async()=>{window.workspace=V1CloneCalcWorkspace.install({context});await workspace.apply('refuse_calculator');});return p;}
