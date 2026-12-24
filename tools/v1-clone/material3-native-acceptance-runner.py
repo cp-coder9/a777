@@ -10,7 +10,7 @@ import socket
 import subprocess
 import time
 
-ROOT = Path('E:/a777/.worktrees/material3expressive')
+ROOT = Path(os.environ.get('A777_ROOT', Path(__file__).resolve().parents[2]))
 WORK = Path('E:/Hermes/home/cache/scratch/material3-runtime')
 DATA = WORK / 'data'
 DB = Path('E:/Hermes/mariadb/bin/mariadbd.exe')

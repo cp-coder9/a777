@@ -51,6 +51,23 @@ final readonly class Response
         ], $this->headers, $this->suppressBody, $this->rawBody);
     }
 
+    /** Same response with its data replaced (used by the project-access list filter). */
+    public function withData(mixed $data): self
+    {
+        return self::make($this->status, ['data' => $data, 'meta' => $this->payload['meta'], 'error' => $this->payload['error']], $this->headers, $this->suppressBody, $this->rawBody);
+    }
+
+    public function isJson(): bool
+    {
+        return $this->rawBody === null;
+    }
+
+    /** @return mixed */
+    public function data(): mixed
+    {
+        return $this->payload['data'] ?? null;
+    }
+
     public function withoutBody(): self
     {
         return new self($this->status, $this->payload, $this->headers, true, $this->rawBody);

@@ -13,6 +13,7 @@ final readonly class V1ClonePageController
         $headers = [
             'Cache-Control' => 'no-store, private',
             'X-Content-Type-Options' => 'nosniff',
+            'Strict-Transport-Security' => 'max-age=31536000',
             'Referrer-Policy' => 'strict-origin-when-cross-origin',
             'Content-Security-Policy' => "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
         ];

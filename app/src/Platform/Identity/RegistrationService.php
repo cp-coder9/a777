@@ -51,10 +51,10 @@ final readonly class RegistrationService implements RegistrationGateway, Verific
             $this->legal->recordRequiredSignupAcceptances($userId, $organisationId, $command->acceptedNoticeVersions, $command->ipAddress, $command->deviceMetadata);
 
             $token = $this->newToken();
-            $issue = $this->pdo->prepare("INSERT INTO email_verification_tokens (id,user_id,token_hash,expires_at) VALUES (UNHEX(:id),UNHEX(:user_id),:token_hash,UTC_TIMESTAMP(6) + INTERVAL 30 MINUTE)");
+            $issue = $this->pdo->prepare("INSERT INTO email_verification_tokens (id,user_id,token_hash,expires_at) VALUES (UNHEX(:id),UNHEX(:user_id),:token_hash,UTC_TIMESTAMP(6) + INTERVAL 24 HOUR)");
             $issue->execute(['id' => Identifier::generate(), 'user_id' => $userId, 'token_hash' => hash('sha256', $token)]);
             if ($this->notifier !== null) {
-                $expires = (string) $this->pdo->query("SELECT DATE_FORMAT(UTC_TIMESTAMP(6)+INTERVAL 30 MINUTE,'%Y-%m-%dT%H:%i:%s.%fZ')")->fetchColumn();
+                $expires = (string) $this->pdo->query("SELECT DATE_FORMAT(UTC_TIMESTAMP(6)+INTERVAL 24 HOUR,'%Y-%m-%dT%H:%i:%s.%fZ')")->fetchColumn();
                 $this->notifier->send($command->email, $token, $expires);
             }
             $this->pdo->commit();
@@ -119,9 +119,9 @@ final readonly class RegistrationService implements RegistrationGateway, Verific
         try {
             // Only the newest link stays usable.
             $this->pdo->prepare('UPDATE email_verification_tokens SET consumed_at=UTC_TIMESTAMP(6) WHERE user_id=UNHEX(:user_id) AND consumed_at IS NULL')->execute(['user_id' => $userId]);
-            $issue = $this->pdo->prepare("INSERT INTO email_verification_tokens (id,user_id,token_hash,expires_at) VALUES (UNHEX(:id),UNHEX(:user_id),:token_hash,UTC_TIMESTAMP(6) + INTERVAL 30 MINUTE)");
+            $issue = $this->pdo->prepare("INSERT INTO email_verification_tokens (id,user_id,token_hash,expires_at) VALUES (UNHEX(:id),UNHEX(:user_id),:token_hash,UTC_TIMESTAMP(6) + INTERVAL 24 HOUR)");
             $issue->execute(['id' => Identifier::generate(), 'user_id' => $userId, 'token_hash' => hash('sha256', $token)]);
-            $expires = (string) $this->pdo->query("SELECT DATE_FORMAT(UTC_TIMESTAMP(6)+INTERVAL 30 MINUTE,'%Y-%m-%dT%H:%i:%s.%fZ')")->fetchColumn();
+            $expires = (string) $this->pdo->query("SELECT DATE_FORMAT(UTC_TIMESTAMP(6)+INTERVAL 24 HOUR,'%Y-%m-%dT%H:%i:%s.%fZ')")->fetchColumn();
             $this->notifier->send((string) $user['email'], $token, $expires);
             $this->pdo->commit();
         } catch (Throwable $exception) {

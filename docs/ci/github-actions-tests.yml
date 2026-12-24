@@ -1,0 +1,74 @@
+name: Tests
+
+# Full PHPUnit suite and the browser front-end tests on every push and pull request.
+# Uses a throwaway MariaDB service container. No hosting credentials are involved.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  phpunit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: ci-root
+          MARIADB_USER: archtest
+          MARIADB_PASSWORD: archtest-ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      ARCHITEX_ALLOW_DISPOSABLE_DB: '1'
+      APP_ENV: test
+      APP_DEBUG: 'false'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_NAME: architex_taskci_0000c1c1_test
+      DB_USER: archtest
+      DB_PASSWORD: archtest-ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: curl, mbstring, openssl, pdo_mysql, fileinfo, zip, zlib
+          tools: composer:v2
+          coverage: none
+      - name: Grant the test user rights to create and drop its own schemas
+        run: mysql -h 127.0.0.1 -uroot -pci-root -e "GRANT ALL ON *.* TO 'archtest'@'%'; FLUSH PRIVILEGES;"
+      - run: composer install --no-interaction --no-scripts --prefer-dist
+      - name: PHPUnit (unit, integration, security)
+        run: php vendor/bin/phpunit --no-progress
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Playwright where the tests expect it
+        run: |
+          mkdir -p tools/v1-clone
+          cd tools/v1-clone
+          npm init -y >/dev/null
+          npm install playwright
+          npx playwright install --with-deps chromium-headless-shell
+      - name: Front-end tests
+        run: node --test app/tests/Frontend/*.cjs

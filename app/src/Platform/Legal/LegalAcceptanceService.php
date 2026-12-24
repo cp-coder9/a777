@@ -88,4 +88,11 @@ final readonly class LegalAcceptanceService
             ]);
         }
     }
+
+    /** Module 8: readiness fails when any signup notice has no active version. */
+    public function hasActiveSignupNotices(): bool
+    {
+        $statement = $this->pdo->query("SELECT COUNT(DISTINCT notice_type) FROM legal_notices WHERE notice_type IN ('terms_of_service','privacy_policy','platform_disclaimer','signup_privacy_notice') AND effective_at<=UTC_TIMESTAMP(6) AND (retired_at IS NULL OR retired_at>UTC_TIMESTAMP(6))");
+        return (int)$statement->fetchColumn() === 4;
+    }
 }

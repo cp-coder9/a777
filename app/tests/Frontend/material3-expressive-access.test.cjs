@@ -1,9 +1,9 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
-const {chromium}=require('E:/a777/tools/v1-clone/node_modules/playwright');
+const {chromium}=require(require('node:path').resolve(__dirname,'../../../tools/v1-clone/node_modules/playwright'));
 const root=path.resolve(__dirname,'../../..'),pub=path.join(root,'app/public');
 async function fixture(t,width=1280){
- const browser=await chromium.launch({headless:true,channel:'msedge'});t.after(()=>browser.close());
+ const browser=await chromium.launch({headless:true,channel:(process.platform==='win32'?'msedge':undefined)});t.after(()=>browser.close());
  const page=await browser.newPage({viewport:{width,height:900},reducedMotion:'reduce'});
  await page.route('http://access-fixture.test/**',route=>{const p=new URL(route.request().url()).pathname;const file=path.join(pub,p);return route.fulfill({body:fs.existsSync(file)&&fs.statSync(file).isFile()?fs.readFileSync(file):'',contentType:p.endsWith('.css')?'text/css':p.endsWith('.png')?'image/png':'text/html'});});
  await page.goto('http://access-fixture.test/');
@@ -193,7 +193,7 @@ test('legal centre provides keyboard skip access and expressive reading sections
  assert.equal(await page.locator('main section').first().evaluate(el=>getComputedStyle(el).borderRadius),'20px');
  await page.getByRole('link',{name:'Skip to legal content'}).focus();await page.keyboard.press('Enter');assert.equal(await page.locator('main').evaluate(el=>el===document.activeElement),true);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
- const out=process.env.ARCHITEX_ACCESS_SCREENSHOTS||'E:/Hermes/home/cache/scratch/material3-access';fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,'legal-mobile.png'),fullPage:true});
+ const out=process.env.ARCHITEX_ACCESS_SCREENSHOTS||require('node:path').join(require('node:os').tmpdir(),'material3-access');fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,'legal-mobile.png'),fullPage:true});
 });
 test('mobile registration keeps original role fields and consent links without overflow',async t=>{
  const page=await fixture(t,390);await page.getByRole('tab',{name:'Create account'}).click();
@@ -203,7 +203,7 @@ test('mobile registration keeps original role fields and consent links without o
  assert.equal(await page.getByRole('link',{name:'Privacy Policy'}).getAttribute('href'),'/privacy');
  assert.equal(await page.locator('.v8-signin-identity').isVisible(),true);
  assert.equal(await page.evaluate(()=>document.querySelector('#publicAuthMount').scrollWidth<=innerWidth),true);
- const out=process.env.ARCHITEX_ACCESS_SCREENSHOTS||'E:/Hermes/home/cache/scratch/material3-access';fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,'signup-mobile.png'),fullPage:true});
+ const out=process.env.ARCHITEX_ACCESS_SCREENSHOTS||require('node:path').join(require('node:os').tmpdir(),'material3-access');fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,'signup-mobile.png'),fullPage:true});
 });
 test('access composition retains brand and supplies expressive touch and reduced-motion treatment',async t=>{
  const page=await fixture(t);
@@ -212,5 +212,5 @@ test('access composition retains brand and supplies expressive touch and reduced
  assert.match(await page.locator('.v8-signin').evaluate(el=>getComputedStyle(el).fontFamily),/^Inter/);
  assert.equal(await page.locator('.v8-signin-identity').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(10, 69, 64)');
  await page.getByRole('textbox',{name:'Email address'}).focus();await page.keyboard.press('Tab');assert.equal(await page.locator('input[name=password]').evaluate(el=>el===document.activeElement),true);
- const out=process.env.ARCHITEX_ACCESS_SCREENSHOTS||'E:/Hermes/home/cache/scratch/material3-access';fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,'signin-desktop.png'),fullPage:true});
+ const out=process.env.ARCHITEX_ACCESS_SCREENSHOTS||require('node:path').join(require('node:os').tmpdir(),'material3-access');fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,'signin-desktop.png'),fullPage:true});
 });

@@ -76,8 +76,10 @@ final readonly class ProjectPassportService
     /** @return list<ProjectPassport> */
     public function list(string $organisationId, string $userId): array
     {
-        $statement = $this->pdo->prepare("SELECT HEX(p.id) project_id FROM projects p JOIN organisation_memberships m ON m.organisation_id=p.organisation_id AND m.user_id=UNHEX(:user_id) AND m.status='active' WHERE p.organisation_id=UNHEX(:organisation_id) ORDER BY p.updated_at DESC,p.project_name");
-        $statement->execute(['user_id'=>$userId,'organisation_id'=>$organisationId]);
+        // ARC-2: owners and admins list every project in the organisation; members and viewers only
+        // the projects they created or are an active team member of.
+        $statement = $this->pdo->prepare("SELECT HEX(p.id) project_id FROM projects p JOIN organisation_memberships m ON m.organisation_id=p.organisation_id AND m.user_id=UNHEX(:user_id) AND m.status='active' WHERE p.organisation_id=UNHEX(:organisation_id) AND (m.role IN ('owner','admin') OR ".\Architex\Platform\Authorization\ProjectAccessService::visibilityClause('p').") ORDER BY p.updated_at DESC,p.project_name");
+        $statement->execute(['user_id'=>$userId,'organisation_id'=>$organisationId,'pa_u1'=>$userId,'pa_u2'=>$userId]);
         $projects = [];
         foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $projectId) {
             $found = $this->find(new ProjectContext($organisationId, $userId, strtolower((string)$projectId), 'member'));

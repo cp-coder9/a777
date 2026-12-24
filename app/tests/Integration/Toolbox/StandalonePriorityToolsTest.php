@@ -30,7 +30,10 @@ final class StandalonePriorityToolsTest extends MariaDbTestCase
         self::assertSame(12000,$boq['output']['contingencyCents']);
         self::assertSame(132000,$boq['output']['totalCents']);
         self::assertCount(2,$boq['output']['items']);
-        self::assertCount(3,$engine->exports($organisationId,$userId,$boq['id']));
+        // csv, html, json and (since migration 0070) pdf.
+        $boqExports=$engine->exports($organisationId,$userId,$boq['id']);
+        self::assertCount(4,$boqExports);
+        self::assertContains('application/pdf',array_column($boqExports,'mime_type'));
 
         $diary=$engine->run($organisationId,$userId,'owner','site_diary_entry',['date'=>'2026-08-29','location'=>'External site','weather'=>'Human-entered: clear','activities'=>['Set out grid A','Cast bases'],'labourCount'=>8,'plantCount'=>2,'deliveries'=>['Concrete 8m3'],'delays'=>[],'notes'=>'Supervisor record; facts require review.'],['mode'=>'none'],false);
         self::assertSame('2026-08-29',$diary['output']['date']);

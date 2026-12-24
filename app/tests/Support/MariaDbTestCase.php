@@ -56,6 +56,20 @@ abstract class MariaDbTestCase extends TestCase
         unset($this->pdo);
     }
 
+    /** Grants a platform role (ARC-1). Tenant roles never imply platform authority. */
+    protected function grantPlatformRole(string $userId, string $role): void
+    {
+        $this->pdo->prepare("INSERT INTO platform_roles(id,user_id,role,grant_reason) VALUES(UNHEX(:id),UNHEX(:u),:r,'test fixture')")
+            ->execute(['id' => \Architex\Platform\Identity\Identifier::generate(), 'u' => $userId, 'r' => $role]);
+    }
+
+    /** Puts a user on a project team as an active member (ARC-2 project access for members and viewers). */
+    protected function addToProjectTeam(string $organisationId, string $projectId, string $userId, string $invitedBy, string $discipline = 'project_coordinator'): void
+    {
+        $this->pdo->prepare("INSERT INTO project_team_members(id,organisation_id,project_id,user_id,discipline,role_label,verification_grade,status,invited_by,accepted_at) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:p),UNHEX(:u),:d,'Test team member','manually_reviewed','active',UNHEX(:by),UTC_TIMESTAMP(6))")
+            ->execute(['id' => \Architex\Platform\Identity\Identifier::generate(), 'o' => $organisationId, 'p' => $projectId, 'u' => $userId, 'by' => $invitedBy, 'd' => $discipline]);
+    }
+
     private function createSeedBaselines(): void
     {
         foreach (self::SEED_TABLES as $table) {
