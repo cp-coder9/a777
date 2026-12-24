@@ -105,12 +105,13 @@ final readonly class VerificationService
 
         $this->pdo->beginTransaction();
         try {
-            $find = $this->pdo->prepare('SELECT kind,LOWER(HEX(user_id)) subject_user_id,LOWER(HEX(organisation_id)) subject_organisation_id FROM verification_records WHERE id=UNHEX(:id) FOR UPDATE');
+            $find = $this->pdo->prepare('SELECT kind,grade,LOWER(HEX(user_id)) subject_user_id,LOWER(HEX(organisation_id)) subject_organisation_id FROM verification_records WHERE id=UNHEX(:id) FOR UPDATE');
             $find->execute(['id'=>$verificationId]);
             $record = $find->fetch();
             if (!is_array($record)) throw new TrustException('verification_not_found');
             if (hash_equals((string)$record['subject_user_id'], strtolower($reviewerId))) throw new TrustException('self_review_forbidden');
             if ($this->isActiveMember((string)$record['subject_organisation_id'], $reviewerId)) throw new TrustException('same_organisation_review_forbidden');
+            if ((string)$record['grade'] === 'revoked') throw new TrustException('verification_revoked');
             $organisationId = (string)$record['subject_organisation_id'];
             $kind = (string)$record['kind'];
             $update = $this->pdo->prepare('UPDATE verification_records SET grade=:decision,provider=:provider,provider_reference=:provider_reference,reviewed_by=UNHEX(:reviewer),reviewed_at=UTC_TIMESTAMP(6) WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:organisation_id)');
@@ -124,6 +125,45 @@ final readonly class VerificationService
             throw $exception;
         }
         return ['id'=>$verificationId,'kind'=>$kind,'grade'=>$decision,'effectiveGrade'=>$decision];
+    }
+
+    /**
+     * ARC-3: revoke a verification. Revoking only ever lowers trust, so the subject's own tenant owner/admin may
+     * revoke records in their organisation, and a platform trust_verifier (or platform_admin) may revoke any record.
+     * The record keeps its history; its grade becomes 'revoked', so badges and the directory stop counting it at once.
+     * @param array<string,mixed> $input @return array<string,mixed>
+     */
+    public function revoke(string $organisationId, string $actorId, string $verificationId, array $input): array
+    {
+        $this->assertActiveMember($organisationId, $actorId);
+        $reason = $this->optionalText($input, 'reason', 2000);
+        if (trim($reason) === '') throw new TrustException('revoke_reason_required');
+        if (($input['humanConfirmed'] ?? false) !== true) throw new TrustException('human_confirmation_required');
+        $platform = new \Architex\Platform\Authorization\PlatformRoleService($this->pdo);
+        $platformVerifier = $platform->has($actorId, 'trust_verifier') || $platform->isPlatformAdmin($actorId);
+        $this->pdo->beginTransaction();
+        try {
+            $find = $this->pdo->prepare('SELECT kind,grade,LOWER(HEX(organisation_id)) subject_organisation_id FROM verification_records WHERE id=UNHEX(:id) FOR UPDATE');
+            $find->execute(['id'=>$verificationId]);
+            $record = $find->fetch();
+            if (!is_array($record)) throw new TrustException('verification_not_found');
+            $subjectOrganisationId = (string)$record['subject_organisation_id'];
+            // A tenant governor only sees their own organisation's records: anything else is "not found".
+            if (!$platformVerifier && !hash_equals($subjectOrganisationId, strtolower($organisationId))) throw new TrustException('verification_not_found');
+            if (!$platformVerifier && !$this->isGovernor($subjectOrganisationId, $actorId)) throw new TrustException('review_permission_denied');
+            if ((string)$record['grade'] === 'revoked') throw new TrustException('verification_revoked');
+            $previous = (string)$record['grade'];
+            $this->pdo->prepare("UPDATE verification_records SET grade='revoked',revoked_at=UTC_TIMESTAMP(6),revoked_by=UNHEX(:actor),revoke_reason=:reason WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:organisation_id)")
+                ->execute(['actor'=>$actorId,'reason'=>$reason,'id'=>$verificationId,'organisation_id'=>$subjectOrganisationId]);
+            $this->pdo->prepare("INSERT INTO verification_reviews(id,verification_id,organisation_id,reviewer_user_id,decision,review_note) VALUES(UNHEX(:id),UNHEX(:verification_id),UNHEX(:organisation_id),UNHEX(:reviewer),'revoked',:note)")
+                ->execute(['id'=>Identifier::generate(),'verification_id'=>$verificationId,'organisation_id'=>$subjectOrganisationId,'reviewer'=>$actorId,'note'=>$reason]);
+            $this->audit->append($subjectOrganisationId, $actorId, 'verification.revoked', 'verification_record', $verificationId, ['kind'=>(string)$record['kind'],'previousGrade'=>$previous,'reason'=>$reason]);
+            $this->pdo->commit();
+        } catch (Throwable $exception) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $exception;
+        }
+        return ['id'=>$verificationId,'kind'=>(string)$record['kind'],'grade'=>'revoked','effectiveGrade'=>'revoked','previousGrade'=>$previous];
     }
 
     /** @return list<array<string,mixed>> */
@@ -196,6 +236,13 @@ final readonly class VerificationService
         if (!$platform->has($userId, 'trust_verifier') && !$platform->isPlatformAdmin($userId)) throw new TrustException('review_permission_denied');
     }
 
+    private function isGovernor(string $organisationId, string $userId): bool
+    {
+        $statement = $this->pdo->prepare("SELECT COUNT(*) FROM organisation_memberships WHERE organisation_id=UNHEX(:organisation_id) AND user_id=UNHEX(:user_id) AND status='active' AND role IN ('owner','admin')");
+        $statement->execute(['organisation_id'=>$organisationId,'user_id'=>$userId]);
+        return (int)$statement->fetchColumn() > 0;
+    }
+
     private function isActiveMember(string $organisationId, string $userId): bool
     {
         $statement = $this->pdo->prepare("SELECT COUNT(*) FROM organisation_memberships WHERE organisation_id=UNHEX(:organisation_id) AND user_id=UNHEX(:user_id) AND status='active'");
@@ -213,7 +260,7 @@ final readonly class VerificationService
     /** @return array{grade:?string,kind:?string,registrationBody:?string,registrationNumber:?string} */
     private function bestBadge(string $organisationId, string $userId): array
     {
-        $statement = $this->pdo->prepare("SELECT kind,grade,registration_body,registration_number,DATE_FORMAT(expires_on,'%Y-%m-%d') expires_on FROM verification_records WHERE organisation_id=UNHEX(:organisation_id) AND user_id=UNHEX(:user_id) AND grade<>'rejected' ORDER BY FIELD(grade,'externally_verified','manually_reviewed','document_uploaded','self_declared') ASC,created_at DESC");
+        $statement = $this->pdo->prepare("SELECT kind,grade,registration_body,registration_number,DATE_FORMAT(expires_on,'%Y-%m-%d') expires_on FROM verification_records WHERE organisation_id=UNHEX(:organisation_id) AND user_id=UNHEX(:user_id) AND grade NOT IN ('rejected','revoked') ORDER BY FIELD(grade,'externally_verified','manually_reviewed','document_uploaded','self_declared') ASC,created_at DESC");
         $statement->execute(['organisation_id'=>$organisationId,'user_id'=>$userId]);
         foreach ($statement as $row) {
             $grade = $this->effectiveGrade((string)$row['grade'], is_string($row['expires_on']) ? $row['expires_on'] : null);

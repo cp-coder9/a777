@@ -71,6 +71,35 @@ final class ProfessionalVerificationTest extends MariaDbTestCase
         self::assertArrayNotHasKey('purpose', $results[0]);
         self::assertArrayNotHasKey('reviewNote', $results[0]);
         self::assertSame(3, (int) $this->pdo->query('SELECT COUNT(*) FROM audit_events')->fetchColumn());
+
+        // ARC-3 revoke (ported from 93843eb): a plain member cannot revoke, the firm admin can, and a revoked
+        // record loses its directory badge and can no longer be reviewed.
+        $memberId = $this->seedMember($organisationId, 'trust-alpha-member', 'member');
+        try {
+            $service->revoke($organisationId, $memberId, $verification['id'], ['reason' => 'No.', 'humanConfirmed' => true]);
+            self::fail('A plain member must not revoke.');
+        } catch (TrustException $exception) {
+            self::assertSame('review_permission_denied', $exception->reason);
+        }
+        try {
+            $service->revoke($organisationId, $tenantAdminId, $verification['id'], ['reason' => '', 'humanConfirmed' => true]);
+            self::fail('A revoke must give a reason.');
+        } catch (TrustException $exception) {
+            self::assertSame('revoke_reason_required', $exception->reason);
+        }
+        $revoked = $service->revoke($organisationId, $tenantAdminId, $verification['id'], ['reason' => 'Registration lapsed.', 'humanConfirmed' => true]);
+        self::assertSame('revoked', $revoked['grade']);
+        self::assertSame('manually_reviewed', $revoked['previousGrade']);
+        $afterRevoke = $service->searchDirectory('architect', 'Gauteng');
+        self::assertCount(1, $afterRevoke);
+        self::assertNull($afterRevoke[0]['verificationGrade']);
+        try {
+            $service->review($verifierOrganisationId, $reviewerId, $verification['id'], ['decision' => 'manually_reviewed', 'note' => 'Again.']);
+            self::fail('A revoked record must not be reviewed again.');
+        } catch (TrustException $exception) {
+            self::assertSame('verification_revoked', $exception->reason);
+        }
+        self::assertSame(1, (int) $this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE action='verification.revoked'")->fetchColumn());
     }
 
     public function testRequiresPopiaMetadataAndNeverUpgradesExternalStatusWithoutProviderEvidence(): void
