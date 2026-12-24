@@ -14,7 +14,7 @@ use Architex\Tests\Support\MariaDbTestCase;
 
 /**
  * Tools module (missed in the first audit): every tool the toolbox lists is run through the real HTTP
- * kernel with input built from its own inputSchema, saved against a project, read back, exported and
+ * kernel with input built from its own inputSchema, saved against a project, found in the saved run history (there is no single-run GET route; the front end reads the list), exported and
  * each export downloaded and checked against its stored hash. Tools whose schema needs a governed source
  * (fees, compliance, engineering rule versions) are listed and must answer with a clean 4xx, never a 500.
  * A JSON report of every tool's result is written to ARCHITEX_TOOL_SWEEP_REPORT when set.
@@ -58,7 +58,10 @@ final class ToolboxSweepHttpTest extends MariaDbTestCase
             if ($run->status() >= 500) $serverErrors[] = $id.': '.$run->body();
             if ($run->status() === 200 || $run->status() === 201) {
                 $runId = $run->json()['data']['id'];
-                $get = $kernel->handle(Request::json('GET', '/api/v1/toolbox/runs/'.$runId, $h));
+                $history = $kernel->handle(Request::json('GET', '/api/v1/toolbox/runs?limit=100', $h));
+                self::assertSame(200, $history->status(), $id.' history: '.$history->body());
+                $savedIds = array_map(static fn (array $r): string => (string)($r['id'] ?? ''), $history->json()['data']);
+                self::assertContains((string)$runId, $savedIds, $id.' run not found in saved history');
                 $exports = $kernel->handle(Request::json('GET', '/api/v1/toolbox/runs/'.$runId.'/exports', $h));
                 self::assertSame(200, $exports->status(), $id.' exports: '.$exports->body());
                 $row['exports'] = [];
@@ -69,7 +72,7 @@ final class ToolboxSweepHttpTest extends MariaDbTestCase
                     self::assertGreaterThan(0, strlen($download->body()));
                     $row['exports'][] = $export['mime_type'];
                 }
-                $row['readBack'] = $get->status();
+                $row['savedInHistory'] = true;
             } else {
                 $row['error'] = $run->json()['error']['code'] ?? substr($run->body(), 0, 120);
                 $row['needsGovernedInput'] = !$generic;
