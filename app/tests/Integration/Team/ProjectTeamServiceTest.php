@@ -29,10 +29,13 @@ final class ProjectTeamServiceTest extends MariaDbTestCase
         $accepted=$service->accept($professionalId,$invitation['id']);
         self::assertSame('active',$accepted['status']);
         self::assertSame($projectId,$accepted['projectId']);
-        self::assertSame(2,(int)$this->pdo->query('SELECT COUNT(*) FROM audit_events')->fetchColumn());
+        self::assertSame(3,(int)$this->pdo->query('SELECT COUNT(*) FROM audit_events')->fetchColumn());
+        $membership=$this->pdo->prepare('SELECT role,status FROM organisation_memberships WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u)');
+        $membership->execute(['o'=>$organisationId,'u'=>$professionalId]);
+        self::assertSame(['role'=>'member','status'=>'active'],$membership->fetch(\PDO::FETCH_ASSOC));
         $team=$service->list($organisationId,$projectId,$ownerId);
         self::assertSame(['structure'],array_column($team,'discipline'));
-        self::assertFalse($team[0]['communicationEligible']);
+        self::assertTrue($team[0]['communicationEligible']);
         self::assertSame([],$service->pendingForUser($professionalId));
     }
 
@@ -69,11 +72,17 @@ final class ProjectTeamServiceTest extends MariaDbTestCase
         $service->accept($professionalId,$invitation['id']);
         $removed=$service->remove($organisationId,$projectId,$ownerId,$invitation['id'],'Scope no longer requires planning input.');
         self::assertSame('removed',$removed['status']);
+        $membership=$this->pdo->prepare('SELECT status FROM organisation_memberships WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u)');
+        $membership->execute(['o'=>$organisationId,'u'=>$professionalId]);
+        self::assertSame('revoked',$membership->fetchColumn());
         self::assertSame(1,(int)$this->pdo->query("SELECT COUNT(*) FROM project_team_members WHERE status='removed' AND removed_at IS NOT NULL")->fetchColumn());
         self::assertSame([], $service->list($organisationId,$projectId,$ownerId));
         $replacement=$service->invite($organisationId,$projectId,$ownerId,$professionalId,'planning','Town planner — renewed scope');
         self::assertNotSame($invitation['id'],$replacement['id']);
         self::assertSame(2,(int)$this->pdo->query("SELECT COUNT(*) FROM project_team_members WHERE discipline='planning'")->fetchColumn());
+        $service->accept($professionalId,$replacement['id']);
+        $membership->execute(['o'=>$organisationId,'u'=>$professionalId]);
+        self::assertSame('active',$membership->fetchColumn());
         $history=$this->pdo->query("SELECT status,removal_reason FROM project_team_members WHERE status='removed'")->fetch();
         self::assertSame('Scope no longer requires planning input.',$history['removal_reason']);
     }

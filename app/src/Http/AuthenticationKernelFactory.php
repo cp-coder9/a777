@@ -220,8 +220,9 @@ final readonly class AuthenticationKernelFactory
         ))->register($router);
         (new ShellDataRoutes(
             new InboxController(new InboxService($this->pdo)),
-            new ToolRegistryController(dirname(__DIR__, 2) . '/public/assets/tool-registry.json'),
+            new ToolRegistryController(dirname(__DIR__, 2) . '/public/assets/tool-registry.json', new \Architex\Platform\Authorization\RoleToolAccess($this->pdo)),
             new PermissionMiddleware(new PermissionService(), 'projects.read'),
+            new \Architex\Http\Controller\RoleDashboardController($this->pdo, new \Architex\Platform\Authorization\RoleToolAccess($this->pdo)),
         ))->register($router);
         (new OperatingSystemRoutes(
             new OperatingSystemController(new ProductOperatingSystemService($this->pdo),new ApiCapabilityService(),new DeploymentReleaseGateService($this->pdo)),
@@ -307,7 +308,7 @@ final readonly class AuthenticationKernelFactory
             new PermissionMiddleware(new PermissionService(), 'projects.write'),
         ))->register($router);
         $fees=new FeeCalculatorService($this->pdo);$complianceRules=new ComplianceRuleRegistry($this->pdo);$drawingCompliance=new DrawingComplianceService($this->pdo);$toolRegistry=(new ProductionToolRegistry($fees,new ComplianceCalculatorService($complianceRules),new EngineeringCalculatorService(),new StandaloneUtilityService(),new StandaloneRecordToolService(),$drawingCompliance))->create();
-        (new ToolboxRoutes(new ToolboxController(new ToolboxEngine($this->pdo,$toolRegistry),$toolRegistry,$fees),new PermissionMiddleware(new PermissionService(),'tools.use')))->register($router);
+        (new ToolboxRoutes(new ToolboxController(new ToolboxEngine($this->pdo,$toolRegistry),$toolRegistry,$fees,new \Architex\Platform\Authorization\RoleToolAccess($this->pdo)),new PermissionMiddleware(new PermissionService(),'tools.use')))->register($router);
         (new DrawingComplianceRoutes(new DrawingComplianceController($drawingCompliance),new PermissionMiddleware(new PermissionService(),'tools.use'),new PermissionMiddleware(new PermissionService(),'tools.use')))->register($router);
         (new ComplianceRoutes(
             new ComplianceController($complianceRules),

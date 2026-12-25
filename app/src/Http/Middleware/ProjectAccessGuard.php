@@ -36,6 +36,9 @@ final class ProjectAccessGuard
         foreach (self::EXEMPT_PREFIXES as $prefix) {
             if (str_starts_with($request->path(), $prefix)) return null;
         }
+        if ($request->method() === 'POST' && rtrim($request->path(), '/') === '/api/v1/projects' && $this->access->isProjectTeamGuest($organisationId, $identity->userId)) {
+            return Response::error(403, 'project_team_guest_cannot_create_projects', 'Project team members from other organisations cannot create projects here.');
+        }
 
         $projects = [];
         $resources = [];

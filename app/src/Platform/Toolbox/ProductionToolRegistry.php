@@ -49,7 +49,7 @@ final readonly class ProductionToolRegistry
     }
 
     /** @return list<array<string,mixed>> */
-    public static function workspaceCatalogue(string $role,?string $profileRole=null):array
+    public static function workspaceCatalogue(string $role,?string $profileRole=null,bool $platformAdmin=false):array
     {
         $root=dirname(__DIR__,3).'/public/assets/';
         $registry=json_decode((string)file_get_contents($root.'tool-registry.json'),true,flags:JSON_THROW_ON_ERROR);
@@ -65,15 +65,18 @@ final readonly class ProductionToolRegistry
             // Administrative discovery still depends exclusively on server scope.
             if((new \Architex\Platform\Authorization\PermissionService())->allows($role,'verification.review'))$recommended[]='admin_review';
         }
+        $assigned=\Architex\Platform\Authorization\RoleToolMatrix::known($profileRole)?\Architex\Platform\Authorization\RoleToolMatrix::workspaces($profileRole,$platformAdmin):null;
+        if($assigned!==null)$recommended=$assigned;
         $permissions=new \Architex\Platform\Authorization\PermissionService();
-        return array_map(static function(array $tool)use($role,$recommended,$byId,$permissions):array {
+        return array_map(static function(array $tool)use($role,$recommended,$byId,$permissions,$assigned):array {
             $id=$tool['id'];$access=self::workspaceAccess($id,$role);
+            if($assigned!==null&&!in_array($id,$assigned,true))$access=['read'=>false,'write'=>false,'review'=>false,'permission'=>$access['permission'],'reason'=>'not_assigned_to_role'];
             $actions=[];
             foreach(self::NATIVE_ACTIONS[$id]??[] as $action) {
                 $action['allowed']=$access['read']&&$permissions->allows($role,$action['permission'])&&self::workspaceAccess($action['target'],$role)['read'];
                 $actions[]=$action;
             }
-            return array_replace($tool,['access'=>$access,'placement'=>$byId[$id]??null,'recommended'=>in_array($id,$recommended,true),'nativeActions'=>$actions,'nativeBoundary'=>self::NATIVE_BOUNDARIES[$id]??null,'authorizationSource'=>'server_membership','professionalAuthority'=>'verified_by_source_operation']);
+            return array_replace($tool,['access'=>$access,'placement'=>$byId[$id]??null,'recommended'=>in_array($id,$recommended,true),'assigned'=>$assigned===null||in_array($id,$assigned,true),'nativeActions'=>$actions,'nativeBoundary'=>self::NATIVE_BOUNDARIES[$id]??null,'authorizationSource'=>'server_membership','professionalAuthority'=>'verified_by_source_operation']);
         },$registry['tools']);
     }
 

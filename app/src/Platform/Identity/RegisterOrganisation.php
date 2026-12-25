@@ -61,6 +61,9 @@ final readonly class RegisterOrganisation
         if ($roleKey !== null && !in_array($roleKey, $roles, true)) {
             throw new InvalidArgumentException('Role profile is invalid.');
         }
+        if ($roleKey !== null && in_array($roleKey, \Architex\Platform\Authorization\RoleToolMatrix::NOT_SELF_REGISTRABLE, true)) {
+            throw new InvalidArgumentException('Administrator profiles are assigned by Architex, not chosen at sign-up.');
+        }
         $profile = $input['profile'] ?? [];
         if (!is_array($profile) || count($profile) > 20) {
             throw new InvalidArgumentException('Role profile details are invalid.');

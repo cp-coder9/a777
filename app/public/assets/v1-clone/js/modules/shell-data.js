@@ -56,38 +56,72 @@
       select.onchange = handler;
       handlers.set(select, { previous, handler });
     }
-    let dashboardSignature = '';
+    let dashboardSignature = '', serverKey = '', serverDashboard = null, serverDefs = null, serverState = 'idle';
+    function loadServerDashboard(current) {
+      const key = scopeKey(current);
+      if (key === serverKey) return;
+      if (typeof context.read !== 'function') { serverKey = key; serverState = 'unavailable'; return; }
+      serverKey = key; serverDashboard = null; serverDefs = null; serverState = 'loading';
+      Promise.resolve().then(() => Promise.all([context.read('/role-dashboard'), context.read('/toolbox/definitions').catch(() => null)])).then(([dash, defs]) => {
+        if (disposed || serverKey !== key) return;
+        serverDashboard = dash?.data ?? dash; serverDefs = Array.isArray(defs?.data ?? defs) ? (defs?.data ?? defs) : null; serverState = 'ready'; dashboardSignature = ''; reconcile();
+      }).catch(() => { if (disposed || serverKey !== key) return; serverState = 'failed'; dashboardSignature = ''; reconcile(); });
+    }
     function renderDashboard(current) {
       const main = one('#main'); if (!main) return;
       const discovery = global.V1CloneRuntime?.controllers?.discovery;
       const model = dashboardModel(current, discovery);
+      if (model.available) loadServerDashboard(current);
+      const d = serverState === 'ready' && serverDashboard && !Array.isArray(serverDashboard) && typeof serverDashboard.profileRole === 'string' && Array.isArray(serverDashboard.workspaces) ? serverDashboard : null;
       const capturedScope = scopeKey(current);
-      const signature = JSON.stringify([capturedScope,current.projects,model]);
+      const signature = JSON.stringify([capturedScope, current.projects, model, serverState, d, serverDefs?.length]);
       if (main.querySelector('[data-role-dashboard]') && signature === dashboardSignature) return;
       dashboardSignature = signature;
-      const section = document.createElement('section'); section.className = 'role-dashboard'; section.dataset.roleDashboard = '';
+      const section = document.createElement('section'); section.className = 'role-dashboard'; section.dataset.roleDashboard = d?.profileRole || 'none';
       const add = (tag, value, parent = section) => { const node = document.createElement(tag); node.textContent = value; parent.append(node); return node; };
-      add('h1', 'Command Centre'); add('h2', model.label);
-      add('p', 'Guidance priority: ' + model.priority + '. Saved profile guidance does not grant authority.');
-      add('p', 'Membership: ' + model.membership);
+      const button = (label, action, parent = section) => {
+        const node = add('button', label, parent); node.type = 'button'; node.className = 'btn';
+        node.onclick = () => { const now = snapshot(); if (disposed || !now.ready || !node.isConnected || capturedScope !== scopeKey(now)) return false; return action(now); };
+        return node;
+      };
+      add('h1', 'Command Centre');
+      add('h2', d ? d.label : model.label).dataset.roleTitle = '';
+      add('p', d ? d.focus : (serverState === 'failed' ? 'Your role dashboard could not be loaded. Showing membership guidance only.' : 'Guidance priority: ' + model.priority + '. Saved profile guidance does not grant authority.'));
+      add('p', 'Membership: ' + model.membership + (d?.platformAdmin ? ' · Platform administrator' : ''));
       const project = current.selected;
       add('h2', 'Authorised project');
       add('p', project ? field(project.name) : current.ready ? 'No authorised project selected' : 'Projects not loaded');
       if (project) add('p', 'Phase: ' + field(project.phase) + ' · Municipality: ' + field(project.municipality));
-
-      const button = (label, action, parent = section) => {
-        const node = add('button', label, parent); node.type = 'button'; node.className = 'btn';
-        node.onclick = () => { const now = snapshot(); if (disposed || !now.ready || !dashboardModel(now, discovery).available || !node.isConnected || capturedScope !== scopeKey(now)) return false; return action(now); }; return node;
-      };
-      const primary = model.tools.find(t => discovery?.allowed(t.id));
-      add('h2', 'Primary available workspace');
-      if (primary) button('Open ' + field(primary.name, primary.id), now => discovery.allowed(primary.id) ? global.openTool?.(primary.id, now.mode) : false);
-      else add('p', 'No recommended workspace is available in this scope. Discovery may be unavailable or no recommendation is authorised.');
-      const groups = new Map(); for (const tool of model.tools) { const stage = field(tool.stage, 'Other workspaces'); if (!groups.has(stage)) groups.set(stage, []); groups.get(stage).push(tool); }
-      add('h2', 'Recommended tool groups');
-      for (const [stage, tools] of groups) { const group = add('div', ''); group.className = 'role-dashboard-group'; add('h3', stage, group); for (const tool of tools) button(field(tool.name, tool.id), now => discovery.allowed(tool.id) ? global.openTool?.(tool.id, now.mode) : false, group); }
-      if (!groups.size) add('p', 'No authorised recommendations loaded.');
-      add('h2', 'Attention'); add('p', 'Unavailable. Attention records are not loaded. No task, notification, payment or completion totals are inferred.');
+      if (d) {
+        const kpis = add('div', ''); kpis.className = 'role-dashboard-kpis';
+        for (const k of d.kpis || []) { const card = add('div', '', kpis); card.className = 'role-kpi'; card.dataset.kpi = k.key; add('b', k.value === null ? '—' : String(k.value), card); add('span', k.label, card); }
+        if ((d.workflow || []).length) { add('h2', 'Your workflow'); const ol = add('ol', ''); ol.className = 'role-workflow'; for (const step of d.workflow) add('li', step, ol); }
+      }
+      const assigned = d ? new Set(d.workspaces || []) : null;
+      const tools = (discovery ? discovery.getCatalogue().filter(t => discovery.allowed(t.id) && (assigned ? assigned.has(t.id) : t.recommended === true)) : []);
+      const groups = new Map(); for (const tool of tools) { const stage = field(tool.stage, 'Other workspaces'); if (!groups.has(stage)) groups.set(stage, []); groups.get(stage).push(tool); }
+      if (!d) { const primary = tools[0]; add('h2', 'Primary available workspace'); if (primary) button('Open ' + field(primary.name, primary.id), now => discovery.allowed(primary.id) ? global.openTool?.(primary.id, now.mode) : false); else add('p', 'No recommended workspace is available in this scope. Discovery may be unavailable or no recommendation is authorised.'); }
+      add('h2', d ? 'Your workspaces (' + tools.length + ')' : 'Recommended tool groups');
+      for (const [stage, list] of groups) { const group = add('div', ''); group.className = 'role-dashboard-group'; add('h3', stage, group); for (const tool of list) button(field(tool.name, tool.id), now => discovery.allowed(tool.id) ? global.openTool?.(tool.id, now.mode) : false, group).dataset.workspace = tool.id; }
+      if (!groups.size) add('p', d ? 'No authorised workspaces loaded.' : 'No authorised recommendations loaded.');
+      if (d) {
+        const defs = new Map((serverDefs || []).map(t => [t.id, t]));
+        add('h2', 'Your toolbox (' + (d.toolbox || []).length + ')');
+        const box = add('div', ''); box.className = 'role-dashboard-group'; box.dataset.roleToolbox = '';
+        for (const id of d.toolbox || []) { const def = defs.get(id); const a = add('a', def?.name || id, box); a.className = 'btn'; a.dataset.tool = id; if (def?.route) a.href = def.route; else { a.setAttribute('aria-disabled', 'true'); a.title = 'Not available with your membership'; } }
+        if (!(d.toolbox || []).length) add('p', 'No toolbox tools are assigned to this role.', box);
+        if ((d.counterparts || []).length) {
+          add('h2', 'Who you work with');
+          const list = add('ul', ''); list.className = 'role-counterparts';
+          for (const c of d.counterparts) add('li', c.label + ': ' + c.relation + (c.onYourProjects === null ? '' : ' (' + c.onYourProjects + ' on your projects)'), list).dataset.counterpart = c.role;
+        }
+        add('h2', 'Attention');
+        if ((d.inbox || []).length) { const ul = add('ul', ''); for (const item of d.inbox) add('li', item.title + ' · ' + item.priority, ul); }
+        else add('p', 'No open inbox items assigned to you.');
+        if ((d.recentRuns || []).length) { add('h3', 'Recent tool runs'); const ul = add('ul', ''); for (const r of d.recentRuns) add('li', (defs.get(r.toolId)?.name || r.toolId) + ' · ' + r.status + ' · ' + r.createdAt.slice(0, 16), ul); }
+      } else {
+        add('h2', 'Attention'); add('p', 'Unavailable. Attention records are not loaded. No task, notification, payment or completion totals are inferred.');
+      }
       button('Open native inbox', () => global.openGlobal?.('inbox'));
       main.replaceChildren(section);
     }

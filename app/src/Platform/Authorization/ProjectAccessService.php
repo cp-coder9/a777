@@ -36,6 +36,14 @@ final class ProjectAccessService
     }
 
     /** @return list<string> lower-case hex ids of every project in the organisation this user may see */
+    /** True when the membership in this organisation came from accepting a project team invitation. */
+    public function isProjectTeamGuest(string $organisationId, string $userId): bool
+    {
+        $st = $this->pdo->prepare("SELECT COUNT(*) FROM audit_events a JOIN organisation_memberships m ON m.organisation_id=a.organisation_id AND m.user_id=a.subject_id AND m.role='member' AND m.status='active' WHERE a.organisation_id=UNHEX(:o) AND a.subject_id=UNHEX(:u) AND a.action='organisation_membership.project_team_granted'");
+        $st->execute(['o' => $organisationId, 'u' => $userId]);
+        return (int) $st->fetchColumn() > 0;
+    }
+
     public function accessibleProjectIds(string $organisationId, string $userId): array
     {
         $statement = $this->pdo->prepare('SELECT LOWER(HEX(p.id)) FROM projects p WHERE p.organisation_id=UNHEX(:o) AND ' . self::visibilityClause('p'));

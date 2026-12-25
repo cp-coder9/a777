@@ -5,3 +5,9 @@
 .role-dashboard-group { display:flex; flex-wrap:wrap; gap:10px; padding:16px; border:1px solid var(--line); border-radius:16px; }
 .role-dashboard-group h3 { flex-basis:100%; }
 @media(max-width:600px) { .role-dashboard-group { flex-flow:column nowrap; } .role-dashboard-group h3 { flex-basis:auto; } .role-dashboard .btn { width:100%; } }
+.role-dashboard-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; }
+.role-kpi { display:grid; gap:4px; padding:14px 16px; border:1px solid var(--line); border-radius:16px; }
+.role-kpi b { font-size:1.6rem; }
+.role-workflow, .role-counterparts { margin:0; padding-left:1.4em; display:grid; gap:6px; }
+.role-dashboard a.btn { text-decoration:none; display:inline-flex; align-items:center; }
+.role-dashboard a.btn[aria-disabled="true"] { opacity:.5; pointer-events:none; }

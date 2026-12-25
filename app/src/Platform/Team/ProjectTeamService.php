@@ -43,7 +43,7 @@ final readonly class ProjectTeamService
             $statement=$this->pdo->prepare("SELECT LOWER(HEX(id)) id,LOWER(HEX(organisation_id)) organisation_id,LOWER(HEX(project_id)) project_id,LOWER(HEX(invited_by)) invited_by,discipline,role_label,verification_grade,status FROM project_team_members WHERE id=UNHEX(:id) AND user_id=UNHEX(:user_id) FOR UPDATE");$statement->execute(['id'=>$invitationId,'user_id'=>$userId]);$row=$statement->fetch();
             if(!is_array($row)||$row['status']!=='invited')throw new TeamException('invitation_not_found');
             $current=$this->verificationGrade($userId);if($current===null)throw new TeamException('candidate_verification_required');
-            $this->pdo->prepare("UPDATE project_team_members SET status='active',verification_grade=:grade,accepted_at=UTC_TIMESTAMP(6) WHERE id=UNHEX(:id) AND status='invited'")->execute(['grade'=>$current,'id'=>$invitationId]);
+            $this->pdo->prepare("UPDATE project_team_members SET status='active',verification_grade=:grade,accepted_at=UTC_TIMESTAMP(6) WHERE id=UNHEX(:id) AND status='invited'")->execute(['grade'=>$current,'id'=>$invitationId]);$this->grantProjectMembership((string)$row['organisation_id'],$userId,$invitationId);
             $this->inbox((string)$row['organisation_id'],(string)$row['project_id'],(string)$row['invited_by'],'project_team_invitation_accepted','Project invitation accepted',$row['role_label'].' accepted the team invitation.',['teamMemberId'=>$invitationId,'acceptedBy'=>$userId]);
             $this->audit->append((string)$row['organisation_id'],$userId,'project_team.accepted','project_team_member',$invitationId,['projectId'=>$row['project_id'],'discipline'=>$row['discipline'],'verificationGrade'=>$current]);
             return ['id'=>$invitationId,'projectId'=>$row['project_id'],'userId'=>$userId,'discipline'=>$row['discipline'],'roleLabel'=>$row['role_label'],'verificationGrade'=>$current,'status'=>'active'];
@@ -58,6 +58,7 @@ final readonly class ProjectTeamService
             $statement=$this->pdo->prepare("SELECT LOWER(HEX(user_id)) user_id,status FROM project_team_members WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:organisation_id) AND project_id=UNHEX(:project_id) FOR UPDATE");$statement->execute(['id'=>$teamMemberId,'organisation_id'=>$organisationId,'project_id'=>$projectId]);$row=$statement->fetch();if(!is_array($row)||!in_array($row['status'],['invited','active'],true))throw new TeamException('team_member_not_found');
             $this->pdo->prepare("UPDATE project_team_members SET status='removed',removed_by=UNHEX(:actor),removed_at=UTC_TIMESTAMP(6),removal_reason=:reason WHERE id=UNHEX(:id)")->execute(['actor'=>$actorId,'reason'=>$reason,'id'=>$teamMemberId]);
             $this->inbox($organisationId,$projectId,(string)$row['user_id'],'project_team_removed','Project team assignment ended',$reason,['teamMemberId'=>$teamMemberId,'removedBy'=>$actorId]);
+            $this->revokeProjectMembership($organisationId,(string)$row['user_id']);
             $this->audit->append($organisationId,$actorId,'project_team.removed','project_team_member',$teamMemberId,['projectId'=>$projectId,'reason'=>$reason]);
             return ['id'=>$teamMemberId,'projectId'=>$projectId,'userId'=>$row['user_id'],'status'=>'removed','removalReason'=>$reason];
         });
@@ -79,6 +80,62 @@ final readonly class ProjectTeamService
         return$rows;
     }
 
+    /**
+     * A verified professional from another organisation who accepts a project invitation
+     * gets an active 'member' membership in the host organisation, so every service that
+     * checks organisation membership lets them work on that project. ProjectAccessGuard
+     * keeps 'member' access to the projects they are on, and RoleToolMatrix keeps their own
+     * saved profile (copied into the host organisation, marked source=project_team).
+     * Existing memberships are never changed.
+     */
+    private function grantProjectMembership(string $organisationId,string $userId,string $invitationId):void
+    {
+        $existing=$this->pdo->prepare('SELECT status FROM organisation_memberships WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u) FOR UPDATE');
+        $existing->execute(['o'=>$organisationId,'u'=>$userId]);
+        $status=$existing->fetchColumn();
+        if($status===false){
+            $this->pdo->prepare("INSERT INTO organisation_memberships(id,organisation_id,user_id,role,status) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:u),'member','active')")->execute(['id'=>Identifier::generate(),'o'=>$organisationId,'u'=>$userId]);
+        }elseif($status==='revoked'&&$this->teamDerived($organisationId,$userId)){
+            $this->pdo->prepare("UPDATE organisation_memberships SET status='active' WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u) AND role='member'")->execute(['o'=>$organisationId,'u'=>$userId]);
+        }else{
+            return;
+        }
+        $hasProfile=$this->pdo->prepare('SELECT COUNT(*) FROM registration_profiles WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u)');
+        $hasProfile->execute(['o'=>$organisationId,'u'=>$userId]);
+        if((int)$hasProfile->fetchColumn()===0){
+            $own=$this->pdo->prepare("SELECT full_name,role_key FROM registration_profiles WHERE user_id=UNHEX(:u) AND organisation_id<>UNHEX(:o) ORDER BY created_at ASC LIMIT 1");
+            $own->execute(['u'=>$userId,'o'=>$organisationId]);
+            $profile=$own->fetch(PDO::FETCH_ASSOC);
+            if(!is_array($profile)){
+                $pro=$this->pdo->prepare('SELECT display_name full_name,profession role_key FROM professional_profiles WHERE user_id=UNHEX(:u) ORDER BY created_at ASC LIMIT 1');
+                $pro->execute(['u'=>$userId]);
+                $profile=$pro->fetch(PDO::FETCH_ASSOC);
+                if(is_array($profile)&&!\Architex\Platform\Authorization\RoleToolMatrix::known($profile['role_key']))$profile=false;
+            }
+            if(is_array($profile)){
+                $this->pdo->prepare('INSERT INTO registration_profiles(id,user_id,organisation_id,full_name,role_key,profile) VALUES(UNHEX(:id),UNHEX(:u),UNHEX(:o),:n,:r,:p)')->execute(['id'=>Identifier::generate(),'u'=>$userId,'o'=>$organisationId,'n'=>$profile['full_name'],'r'=>$profile['role_key'],'p'=>json_encode(['source'=>'project_team','invitationId'=>$invitationId],JSON_THROW_ON_ERROR)]);
+            }
+        }
+        $this->audit->append($organisationId,$userId,'organisation_membership.project_team_granted','organisation_membership',$userId,['invitationId'=>$invitationId,'role'=>'member']);
+    }
+
+    private function teamDerived(string $organisationId,string $userId):bool
+    {
+        $st=$this->pdo->prepare("SELECT COUNT(*) FROM audit_events WHERE organisation_id=UNHEX(:o) AND subject_id=UNHEX(:u) AND action='organisation_membership.project_team_granted'");
+        $st->execute(['o'=>$organisationId,'u'=>$userId]);
+        return (int)$st->fetchColumn()>0;
+    }
+
+    /** Ends a team-derived membership once the person is on no active project team in that organisation. */
+    private function revokeProjectMembership(string $organisationId,string $userId):void
+    {
+        if(!$this->teamDerived($organisationId,$userId))return;
+        $active=$this->pdo->prepare("SELECT COUNT(*) FROM project_team_members WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u) AND status='active'");
+        $active->execute(['o'=>$organisationId,'u'=>$userId]);
+        if((int)$active->fetchColumn()>0)return;
+        $this->pdo->prepare("UPDATE organisation_memberships SET status='revoked' WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u) AND role='member'")->execute(['o'=>$organisationId,'u'=>$userId]);
+        $this->audit->append($organisationId,$userId,'organisation_membership.project_team_revoked','organisation_membership',$userId,['role'=>'member']);
+    }
     private function verificationGrade(string $userId):?string
     {
         $statement=$this->pdo->prepare("SELECT grade FROM verification_records WHERE user_id=UNHEX(:user_id) AND kind='professional_registration' AND grade IN ('manually_reviewed','externally_verified') AND (expires_on IS NULL OR expires_on>=UTC_DATE()) ORDER BY FIELD(grade,'externally_verified','manually_reviewed'),created_at DESC LIMIT 1");$statement->execute(['user_id'=>$userId]);$grade=$statement->fetchColumn();return is_string($grade)?$grade:null;

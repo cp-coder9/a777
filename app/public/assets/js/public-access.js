@@ -18,7 +18,7 @@
     ['Built Environment Professionals',['architect','engineer','quantity_surveyor','town_planner','land_surveyor','energy_professional','fire_engineer','bep']],
     ['Delivery & Site',['cpm','contractor','subcontractor','site_manager','health_safety']],
     ['Supply & Specialist Services',['supplier','freelancer']],
-    ['Practice & Platform Administration',['firm_admin','organisation_admin','admin','platform_admin']],
+    ['Practice & Platform Administration',['firm_admin','organisation_admin']],
   ]);
   const roleFields = Object.freeze({
     architect:[['sacap_number','SACAP registration number','e.g. PrArch T4321',true]],
