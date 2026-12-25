@@ -29,8 +29,8 @@ class SourcePreflightTests(unittest.TestCase):
             },
             'targetDatabaseMatches': True, 'ledgerExists': True,
             'ledgerChecksumsMatch': True, 'ddlAuthorized': False,
-            'pendingCount': 8,
-            'pendingVersions': sorted(p.migration_manifest(ROOT / 'app/database/migrations'))[-8:],
+            'pendingCount': p.EXPECTED_PENDING_COUNT,
+            'pendingVersions': sorted(p.migration_manifest(ROOT / 'app/database/migrations'))[-p.EXPECTED_PENDING_COUNT:],
         }
 
     def git(self, args, **kwargs):
@@ -42,7 +42,7 @@ class SourcePreflightTests(unittest.TestCase):
             proof = self.callback(self.client, SHA, PIN)
         self.assertEqual(proof, {'commit': SHA, 'runtimeConfigSha256': PIN,
             'sourceDatabase': p.DATABASE, 'readOnly': True,
-            'sourceDatabaseDdlTouched': False, 'pendingMigrationCount': 8})
+            'sourceDatabaseDdlTouched': False, 'pendingMigrationCount': p.EXPECTED_PENDING_COUNT})
         config = inspect.call_args.args[0]
         self.assertEqual(config.release, ROOT / 'app')
         self.assertEqual(inspect.call_args.kwargs, {'database': p.DATABASE})
@@ -114,3 +114,10 @@ class SourcePreflightTests(unittest.TestCase):
             with self.subTest(bad=bad), patch.object(p.subprocess, 'check_output', side_effect=git), patch.object(p, 'inspect_migrations') as inspect:
                 with self.assertRaises(p.DeploymentFailure): self.callback(self.client, SHA, PIN)
                 inspect.assert_not_called()
+
+
+class LiveLedgerPinTests(unittest.TestCase):
+    def test_pinned_counts_match_repo_manifest(self):
+        manifest = p.migration_manifest(ROOT / 'app/database/migrations')
+        self.assertEqual(len(manifest), p.EXPECTED_MANIFEST_COUNT)
+        self.assertEqual(sorted(manifest)[-p.EXPECTED_PENDING_COUNT:][0][:4], '0071')
