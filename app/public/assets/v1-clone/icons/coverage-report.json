@@ -1532,6 +1532,7 @@
     "modules/permission-controls.js",
     "modules/practice.js",
     "modules/procurement.js",
+    "modules/production-labels.js",
     "modules/projects.js",
     "modules/proposals.js",
     "modules/refuse-calculator.js",

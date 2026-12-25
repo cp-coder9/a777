@@ -40,7 +40,7 @@ $isAppRoute = $request->method() === 'GET' && (
     $request->path() === '/' || $request->path() === '/app' ||
     $request->path() === '/v1' || $request->path() === '/legacy' ||
     ($request->path() === '/demo' && getenv('APP_MODE')==='demo') ||
-    preg_match('#\A/(?:messages/community|community-app|admin/community-(?:moderation|channels)|admin/platform-completeness|admin/qc-controls/nuanced-gap-test|qc/runs/[a-f0-9]{32}|qc/projects/[a-f0-9]{32}|supplier/rfqs/[A-Za-z0-9_-]{43}|projects/[a-f0-9]{32}/procurement/suppliers|toolbox/standalone/(?:sa-council-drawing-compliance-navigator|freelancer-job-ticket-marketplace))(?:/.*)?\z#', $request->path()) === 1
+    preg_match('#\A/(?:messages/community|community-app|admin/community-(?:moderation|channels)|admin/platform-completeness|admin/qc-controls/nuanced-gap-test|qc/runs/[a-f0-9]{32}|qc/projects/[a-f0-9]{32}|supplier/rfqs/[A-Za-z0-9_-]{43}|projects/[a-f0-9]{32}/procurement/suppliers|toolbox/standalone/[a-z0-9-]+)(?:/.*)?\z#', $request->path()) === 1
 );
 if ($isAppRoute) {
     // V1 pixel-clone default (promoted): serve the v1.html clone at / and /v1.

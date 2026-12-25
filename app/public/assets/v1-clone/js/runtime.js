@@ -302,6 +302,10 @@
     global.V1CloneRuntime.controllers.wingman = global.V1CloneWingman.install({ context });
     global.V1CloneRuntime.controllers.governance = global.V1CloneGovernance.install({ context });
     global.V1CloneRuntime.controllers.iconography = global.V1CloneIconography.install({ context });
+    // Server-driven tile status and role filtering for the Workspace Tools registry.
+    global.V1CloneRuntime.controllers.productionLabels = global.V1CloneProductionLabels.install({ context });
+    // Server-driven tile status and role filtering for the Workspace Tools registry.
+    global.V1CloneRuntime.controllers.productionLabels = global.V1CloneProductionLabels.install({ context });
     // refuse_calculator (the one module with no write path at all) + the two scaffold controls
     // that had no persistence contract (A006/A007), on the shared module-record store.
     global.V1CloneRuntime.controllers.scaffoldRecords = global.V1CloneScaffoldRecords.install({ context });

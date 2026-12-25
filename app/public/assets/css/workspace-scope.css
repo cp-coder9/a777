@@ -41,3 +41,19 @@
   .workspace-scope { margin: 8px; padding: 10px; }
   .workspace-scope :is(button, select) { min-height: 44px; }
 }
+
+/* Workspace tool results: readable output instead of raw JSON */
+.tool-output{display:grid;gap:12px}
+.tool-out-summary{font-weight:600;margin:0}
+.tool-out-dl{display:grid;grid-template-columns:minmax(140px,30%) 1fr;gap:6px 14px;margin:0}
+.tool-out-dl dt{color:var(--muted,#667);font-weight:600}
+.tool-out-dl dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.tool-out-dl .tool-out-dl{grid-template-columns:minmax(120px,35%) 1fr}
+.tool-out-list{margin:0;padding-left:18px}
+.tool-out-scroll{overflow-x:auto}
+.tool-out-table{border-collapse:collapse;width:100%;font-size:.92em}
+.tool-out-table th,.tool-out-table td{border:1px solid rgba(0,0,0,.1);padding:6px 8px;text-align:left;vertical-align:top}
+.tool-out-table th{background:rgba(0,0,0,.04)}
+.tool-json{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em}
+.tool-check{display:flex;align-items:center;gap:8px}
+@media (max-width:700px){.tool-out-dl{grid-template-columns:1fr}}
