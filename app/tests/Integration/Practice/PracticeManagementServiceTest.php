@@ -44,8 +44,8 @@ final class PracticeManagementServiceTest extends MariaDbTestCase
         self::assertFalse($readiness['createsInvoice']);
         self::assertFalse($readiness['movesMoney']);
 
-        try{$service->recordRegistrationRenewal($organisation,$otherMember,'member',['userId'=>$candidate,'professionalBody'=>'SACAP','registrationNumber'=>'CAND-001','expiresOn'=>'2026-09-20','requiredCpdPoints'=>25,'recordedCpdPoints'=>18,'piExpiresOn'=>'2026-09-15','humanConfirmed'=>true]);self::fail('A member must not record another user registration reminder.');}catch(PracticeException$e){self::assertSame('practice_registration_forbidden',$e->reason);}
-        $registration=$service->recordRegistrationRenewal($organisation,$owner,'owner',['userId'=>$candidate,'professionalBody'=>'SACAP','registrationNumber'=>'CAND-001','expiresOn'=>'2026-09-20','requiredCpdPoints'=>25,'recordedCpdPoints'=>18,'piExpiresOn'=>'2026-09-15','humanConfirmed'=>true]);
+        try{$service->recordRegistrationRenewal($organisation,$otherMember,'member',['userId'=>$candidate,'professionalBody'=>'SACAP','registrationNumber'=>'CAND-001','expiresOn'=>gmdate('Y-m-d',time()+90*86400),'requiredCpdPoints'=>25,'recordedCpdPoints'=>18,'piExpiresOn'=>gmdate('Y-m-d',time()+80*86400),'humanConfirmed'=>true]);self::fail('A member must not record another user registration reminder.');}catch(PracticeException$e){self::assertSame('practice_registration_forbidden',$e->reason);}
+        $registration=$service->recordRegistrationRenewal($organisation,$owner,'owner',['userId'=>$candidate,'professionalBody'=>'SACAP','registrationNumber'=>'CAND-001','expiresOn'=>gmdate('Y-m-d',time()+90*86400),'requiredCpdPoints'=>25,'recordedCpdPoints'=>18,'piExpiresOn'=>gmdate('Y-m-d',time()+80*86400),'humanConfirmed'=>true]);
         self::assertSame('cpd_shortfall',$registration['status']);
         self::assertFalse($registration['verificationGuaranteed']);
 

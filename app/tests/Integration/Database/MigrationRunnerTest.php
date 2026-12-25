@@ -106,7 +106,8 @@ final class MigrationRunnerTest extends TestCase
     {
         self::assertSame(PDO::ERRMODE_EXCEPTION, $this->pdo->getAttribute(PDO::ATTR_ERRMODE));
         self::assertSame(PDO::FETCH_ASSOC, $this->pdo->getAttribute(PDO::ATTR_DEFAULT_FETCH_MODE));
-        self::assertSame(0, $this->pdo->getAttribute(PDO::ATTR_EMULATE_PREPARES));
+        // PHP 8.3 returns 0, PHP 8.4+ returns false. Both mean native prepares.
+        self::assertContains($this->pdo->getAttribute(PDO::ATTR_EMULATE_PREPARES), [0, false]);
         self::assertFalse($this->pdo->getAttribute(PDO::ATTR_STRINGIFY_FETCHES));
         try {
             $this->pdo->exec('SELECT 1; SELECT 2');

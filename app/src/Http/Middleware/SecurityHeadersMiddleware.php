@@ -19,6 +19,8 @@ final class SecurityHeadersMiddleware implements Middleware
             'Referrer-Policy' => 'strict-origin-when-cross-origin',
             'Permissions-Policy' => 'camera=(), microphone=(), geolocation=()',
             'Cache-Control' => 'no-store',
+            // Module 9: browsers only honour this over HTTPS, so it is harmless on local http.
+            'Strict-Transport-Security' => 'max-age=31536000',
         ]);
     }
 }

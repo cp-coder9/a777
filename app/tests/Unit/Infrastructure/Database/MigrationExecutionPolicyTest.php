@@ -26,6 +26,15 @@ final class MigrationExecutionPolicyTest extends TestCase
     }
 
     /** @param list<string> $statements */
+    public function testDdlModeAllowsTheExactVerificationRevocationUpgradeOnly(): void
+    {
+        $statements = array_values(array_filter(array_map('trim', explode(';', (string) preg_replace('/^--.*$/m', '', (string) file_get_contents(dirname(__DIR__, 4) . '/database/migrations/0074_verification_revocation.sql')))), fn(string $s): bool => str_contains($s, 'ALTER TABLE')));
+        self::assertCount(3, $statements);
+        self::assertFalse((new MigrationExecutionPolicy())->isTransactional('ddl', $statements));
+        $this->expectException(\RuntimeException::class);
+        (new MigrationExecutionPolicy())->isTransactional('ddl', ["ALTER TABLE verification_records MODIFY grade ENUM('self_declared') NOT NULL"]);
+    }
+
     public function testDdlModeAllowsOnlyTheExactToolboxPdfStorageUpgrade(): void
     {
         self::assertFalse((new MigrationExecutionPolicy())->isTransactional('ddl', [

@@ -25,9 +25,14 @@ abstract class IntegrationBoundaryTestCase extends TestCase
         }
         if (($environment['ARCHITEX_ALLOW_DISPOSABLE_DB'] ?? '')!=='1') $this->markTestSkipped('Disposable loopback database was not enabled.');
         DisposableDatabaseGuard::assertAllowed($environment);
+        // Own schema, separate from MariaDbTestCase's. Sharing one name made CREATE DATABASE fail
+        // with "database exists" whenever both fixtures ran in the same suite.
+        $environment['DB_NAME']=(string)preg_replace('/^architex_task([a-z0-9]+)_([a-f0-9]{8})_test$/D','architex_task$1ib_$2_test',$environment['DB_NAME']??'');
+        DisposableDatabaseGuard::assertAllowed($environment);
         $config=AppConfig::fromEnvironment($environment);
         if (!self::$ready) {
             $admin=new PDO(sprintf('mysql:host=%s;port=%d;charset=utf8mb4',$config->dbHost,$config->dbPort),$config->dbUser,$config->dbPassword,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::MYSQL_ATTR_MULTI_STATEMENTS=>false]);
+            $admin->exec('DROP DATABASE IF EXISTS `'.$config->dbName.'`');
             $admin->exec('CREATE DATABASE `'.$config->dbName.'` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
             $this->pdo=ConnectionFactory::create($config);
             $lexer=new SqlStatementLexer(); $policy=new MigrationExecutionPolicy($lexer);

@@ -170,8 +170,18 @@ final readonly class AuthenticationKernelFactory
             new AuthenticationService($this->pdo),
             $sessions,
             new PasswordResetService($this->pdo, $this->passwordResetNotifier),
+            new \Architex\Platform\Authorization\PlatformRoleService($this->pdo),
         );
         $remoteKey = static fn (Request $request): string => is_string($request->attribute('remoteIp')) ? $request->attribute('remoteIp') : 'unknown';
+        $emailKey = static function (Request $request) use ($remoteKey): string {
+            try {
+                $body = $request->jsonBody();
+                $email = is_string($body['email'] ?? null) ? strtolower(trim($body['email'])) : '';
+            } catch (\Throwable) {
+                $email = '';
+            }
+            return $email !== '' ? 'email:' . hash('sha256', $email) : 'ip:' . $remoteKey($request);
+        };
         $loginKey = static function (Request $request) use ($remoteKey): string {
             try {
                 $body = $request->jsonBody();
@@ -183,19 +193,25 @@ final readonly class AuthenticationKernelFactory
         };
 
         $router = new Router();
+        $projectAccessGuard = new \Architex\Http\Middleware\ProjectAccessGuard(new \Architex\Platform\Authorization\ProjectAccessService($this->pdo));
+        $router->guardRoutes($projectAccessGuard->check(...));
+        $router->filterResponses($projectAccessGuard->filter(...));
         (new FeedbackRoutes(new FeedbackController(new FeedbackService($this->pdo))))->register($router);
         $router->get('/api/v1/health', new HealthController());
-        $router->get('/api/v1/build-info', new BuildInfoController(dirname(__DIR__,2).'/release.json'));
+        $platformRoles = new \Architex\Platform\Authorization\PlatformRoleService($this->pdo);
+        $isPlatformAdmin = static fn (Request $request): bool => $request->attribute('identity') instanceof \Architex\Platform\Identity\AuthenticatedIdentity && $platformRoles->isPlatformAdmin($request->attribute('identity')->userId);
+        $router->get('/api/v1/build-info', new BuildInfoController(dirname(__DIR__,2).'/release.json', $isPlatformAdmin));
         if ($this->readinessController !== null) {
             $router->get('/api/v1/readiness', $this->readinessController);
         }
         (new AuthenticationRoutes(
             $registration,
             $authentication,
-            new RateLimitMiddleware($limiter, 'registration', 5, 3_600, $remoteKey),
+            new RateLimitMiddleware($limiter, 'registration', 10, 3_600, $remoteKey),
             new RateLimitMiddleware($limiter, 'login', 10, 900, $loginKey),
             new RateLimitMiddleware($limiter, 'password_reset', 5, 3_600, $remoteKey),
             new LegalNoticeController(new LegalAcceptanceService($this->pdo)),
+            new RateLimitMiddleware($limiter, 'resend_verification', 3, 3_600, $emailKey),
         ))->register($router);
         (new ProjectRoutes(
             new ProjectController(new ProjectPassportService($this->pdo), new LifecycleService($this->pdo)),
@@ -238,7 +254,8 @@ final readonly class AuthenticationKernelFactory
             new TrustController(new VerificationService($this->pdo)),
             new PermissionMiddleware(new PermissionService(), 'projects.read'),
             new PermissionMiddleware(new PermissionService(), 'projects.write'),
-            new PermissionMiddleware(new PermissionService(), 'verification.review'),
+            // Any signed-in member reaches the route; VerificationService enforces the platform trust_verifier role.
+            new PermissionMiddleware(new PermissionService(), 'projects.read'),
         ))->register($router);
         (new TrustComplianceRoutes(
             new TrustComplianceController(new TrustComplianceService($this->pdo)),

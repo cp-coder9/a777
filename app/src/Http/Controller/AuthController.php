@@ -15,7 +15,7 @@ use Architex\Platform\Identity\PasswordResetGateway;
 
 final readonly class AuthController
 {
-    public function __construct(private AuthenticationGateway $authentication, private SessionGateway $sessions, private ?PasswordResetGateway $passwordResets = null) {}
+    public function __construct(private AuthenticationGateway $authentication, private SessionGateway $sessions, private ?PasswordResetGateway $passwordResets = null, private ?\Architex\Platform\Authorization\PlatformRoleService $platformRoles = null) {}
 
     public function login(Request $request): Response
     {
@@ -111,7 +111,10 @@ final readonly class AuthController
     /** @return array{userId:string,email:string,memberships:list<array{organisationId:string,role:string,profileRole?:string}>} */
     private function identityData(AuthenticatedIdentity $identity): array
     {
-        return ['userId' => $identity->userId, 'email' => $identity->email, 'memberships' => $identity->memberships];
+        // platformRoles lets the front end draw menus from the real session (module 6), never from a browser-side switcher.
+        $permissions = new \Architex\Platform\Authorization\PermissionService();
+        $memberships = array_map(static fn (array $m): array => $m + ['permissions' => $permissions->permissionsFor((string)($m['role'] ?? ''))], $identity->memberships);
+        return ['userId' => $identity->userId, 'email' => $identity->email, 'memberships' => $memberships, 'platformRoles' => $this->platformRoles?->rolesFor($identity->userId) ?? []];
     }
 
     private function sessionCookie(string $token, int $maxAge = 43_200): string

@@ -113,6 +113,8 @@ final class CPDAssessmentServiceTest extends MariaDbTestCase
             'fullName'=>'Independent Reviewer','profession'=>'Architect','professionalBody'=>'SACAP',
             'registrationNumber'=>'REVIEWER-1','registrationCategory'=>'PrArch','cycleStart'=>'2026-01-01','cycleEnd'=>'2030-12-31','participationRole'=>'learner','popiaConsent'=>true,
         ]);
+        try{$service->assignParticipationRole($organisation,$admin,'owner',$freeLearner,['participationRole'=>'cpd_reviewer','reason'=>'No platform grant yet.','humanConfirmed'=>true]);self::fail('cpd_reviewer needs the platform grant first.');}catch(\Architex\Platform\CPD\CPDAssessmentException$e){self::assertSame('cpd_role_platform_grant_forbidden',$e->reason);}
+        $this->grantPlatformRole($freeLearner,'cpd_reviewer');
         $service->assignParticipationRole($organisation,$admin,'owner',$freeLearner,['participationRole'=>'cpd_reviewer','reason'=>'Verified assessment reviewer.','humanConfirmed'=>true]);
         $reviewQueue=$service->workspace($organisation,$freeLearner,'member')['attempts'];
         self::assertCount(1,$reviewQueue);
@@ -418,6 +420,7 @@ final class CPDAssessmentServiceTest extends MariaDbTestCase
             $this->pdo->prepare("INSERT INTO users(id,email,password_hash,status,email_verified_at) VALUES(UNHEX(:id),:email,'hash','active',UTC_TIMESTAMP(6))")->execute(['id'=>$user,'email'=>$email]);
             $this->pdo->prepare("INSERT INTO organisation_memberships(id,organisation_id,user_id,role,status) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:u),:role,'active')")->execute(['id'=>Identifier::generate(),'o'=>$organisation,'u'=>$user,'role'=>$role]);
         }
+        $this->grantPlatformRole($admin, 'platform_admin');
         return [$organisation,$admin,$learner];
     }
 }

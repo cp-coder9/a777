@@ -1,11 +1,11 @@
 'use strict';
 // Real shell/assets; API responses below are explicitly synthetic transport fixtures.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
-const {chromium}=require('E:/a777/tools/v1-clone/node_modules/playwright');
+const {chromium}=require(require('node:path').resolve(__dirname,'../../../tools/v1-clone/node_modules/playwright'));
 const root=path.resolve(__dirname,'../../..'),publicRoot=path.join(root,'app/public');
 const baseline=cp.execFileSync('git',['show','HEAD:app/views/v1-clone.php'],{cwd:root,encoding:'utf8'}).match(/data:image\/png;base64,[^"']+/)[0];
 async function fixture(t,options={}){
- const browser=await chromium.launch({headless:true,channel:'msedge'});t.after(()=>browser.close());
+ const browser=await chromium.launch({headless:true,channel:(process.platform==='win32'?'msedge':undefined)});t.after(()=>browser.close());
  const page=await browser.newPage({viewport:options.viewport||{width:1600,height:1000},reducedMotion:options.reducedMotion||'no-preference'});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const tools=JSON.parse(cp.execFileSync('php',['-r','$root=$argv[1];spl_autoload_register(static function(string $class)use($root):void{if(str_starts_with($class,"Architex\\\\"))require $root."/app/src/".str_replace("\\\\","/",substr($class,strlen("Architex\\\\"))).".php";});print(json_encode(Architex\\Platform\\Toolbox\\ProductionToolRegistry::workspaceCatalogue("owner","architect")));',root],{encoding:'utf8'}));

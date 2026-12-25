@@ -56,7 +56,7 @@ final class ProcurementFoundationServiceTest extends MariaDbTestCase
             'requiredTrades'=>['general_building','structural_steel'],'requiredSpecialists'=>['structural_engineer'],
             'requiredReturnables'=>['priced_scope','programme','company_profile','tax_clearance','references','exclusions_schedule'],
             'evaluationCriteria'=>['price'=>40,'returnables'=>20,'lead_time'=>15,'risk'=>25],
-            'documentRevisionIds'=>[$document['id']],'municipalReadinessScore'=>72,'deadlineAt'=>'2026-09-30T12:00:00Z',
+            'documentRevisionIds'=>[$document['id']],'municipalReadinessScore'=>72,'deadlineAt'=>gmdate('Y-m-d\\TH:i:s\\Z',time()+30*86400),
         ]);
         self::assertSame('draft',$package['status']);
         $issued=$service->issuePackage($buyerOrganisation,$buyer,'owner',$package['id'],$package['version'],true,'Reviewed exact scope, documents, returnables, criteria and deadline.');

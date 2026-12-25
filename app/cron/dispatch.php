@@ -28,6 +28,11 @@ try {
         throw new RuntimeException('Mail dispatch is not configured.');
     }
     $report = (new JobDispatcher($pdo, $runtime->cipher, $runtime->mailer, $runtime->appUrl))->run($limit);
+    try {
+        \Architex\Platform\Jobs\JobsHealth::recordRun($pdo, $report->claimed, $report->succeeded, $report->dead);
+    } catch (Throwable) {
+        // Heartbeat table not migrated yet: dispatch still worked, readiness will show jobs unavailable.
+    }
     fwrite(STDOUT, json_encode([
         'claimed' => $report->claimed,
         'succeeded' => $report->succeeded,

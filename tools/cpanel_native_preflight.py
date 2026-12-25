@@ -11,6 +11,12 @@ DOCUMENT_ROOT = HOME + '/public_html/php.architex.co.za'
 RUNTIME_ROOT = HOME + '/public_html/.a777-runtime-active'
 TARGET_URL = 'https://php.architex.co.za'
 DATABASE = 'archite4_dev_rel1'
+# Checked against the live ledger on 2026-12-25: archite4_dev_rel1 has 69 applied
+# migrations up to 0070_toolbox_pdf_exports, all checksums match the repo. The
+# repo has 73, so 4 are pending (0071-0074). Update both numbers with evidence
+# from the live ledger whenever migrations are added or live is migrated.
+EXPECTED_MANIFEST_COUNT = 73
+EXPECTED_PENDING_COUNT = 4
 
 
 def require(condition):
@@ -41,8 +47,8 @@ def readonly_source_preflight(source):
 
         clean_checkout()  # Before any helper upload.
         manifest = migration_manifest(source / 'app/database/migrations')
-        require(len(manifest) == 69)
-        pending = sorted(manifest)[-8:]
+        require(len(manifest) == EXPECTED_MANIFEST_COUNT)
+        pending = sorted(manifest)[-EXPECTED_PENDING_COUNT:]
         config = DeploymentConfig(
             release=source / 'app', target_url=TARGET_URL,
             document_root=DOCUMENT_ROOT, account_home=HOME,
@@ -61,12 +67,12 @@ def readonly_source_preflight(source):
         require(result.get('targetDatabaseMatches') is True)
         require(result.get('ledgerExists') is True and result.get('ledgerChecksumsMatch') is True)
         require(result.get('ddlAuthorized') is False)
-        require(type(result.get('pendingCount')) is int and result['pendingCount'] == 8)
+        require(type(result.get('pendingCount')) is int and result['pendingCount'] == EXPECTED_PENDING_COUNT)
         require(result.get('pendingVersions') == pending)
         clean_checkout()
         require(migration_manifest(source / 'app/database/migrations') == manifest)
         return {'commit': expected, 'runtimeConfigSha256': config_sha,
                 'sourceDatabase': DATABASE, 'readOnly': True,
-                'sourceDatabaseDdlTouched': False, 'pendingMigrationCount': 8}
+                'sourceDatabaseDdlTouched': False, 'pendingMigrationCount': EXPECTED_PENDING_COUNT}
 
     return inspect

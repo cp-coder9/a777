@@ -3,7 +3,7 @@ declare(strict_types=1);
 // Synthetic isolated native-runtime proof. Never loads app/bootstrap or runtime.php.
 $root = realpath(__DIR__ . '/../..');
 $work = 'E:/Hermes/home/cache/scratch/material3-runtime';
-require 'E:/a777/vendor/autoload.php';
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
 spl_autoload_register(static function (string $class) use ($root): void {
     if (str_starts_with($class, 'Architex\\')) {
         $relative = substr($class, 9);

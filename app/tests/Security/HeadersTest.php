@@ -19,5 +19,6 @@ final class HeadersTest extends TestCase
         self::assertSame('nosniff', $response->header('X-Content-Type-Options'));
         self::assertSame('DENY', $response->header('X-Frame-Options'));
         self::assertSame('camera=(), microphone=(), geolocation=()', $response->header('Permissions-Policy'));
+        self::assertSame('max-age=31536000', $response->header('Strict-Transport-Security'));
     }
 }

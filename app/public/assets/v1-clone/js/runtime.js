@@ -261,11 +261,35 @@
       }
     };
   }
+  // Module 6: menus come from the real session, never from prototype controls.
+  // God Mode is only for platform admins (platformRoles from /api/v1/session); the browser-side
+  // "Viewing as" role switcher is removed, and setRole cannot change the role away from the session's.
+  function installProductionChromeLock(context) {
+    const platformAdmin = () => (context.getState().session?.platformRoles || []).includes('platform_admin');
+    const originalToggle = global.toggleGodMode, originalGlobal = global.openGlobal, originalSetRole = global.setRole;
+    if (typeof originalToggle === 'function') global.toggleGodMode = function (...args) { if (!platformAdmin()) { if (typeof state === 'object' && state.godMode) { state.godMode = false; } return false; } return originalToggle.apply(this, args); };
+    if (typeof originalGlobal === 'function') global.openGlobal = function (...args) { if (args[0] === 'god' && !platformAdmin()) return false; return originalGlobal.apply(this, args); };
+    global.setRole = function () { if (typeof state === 'object') state.role = authenticatedRole(context.getState()); global.renderAll?.(); return false; };
+    function reconcile() {
+      document.querySelector('#roleSwitch')?.remove();
+      if (!platformAdmin()) {
+        document.querySelector('#godModeToggle')?.remove();
+        for (const el of document.querySelectorAll('[onclick*="openGlobal(\'god\')"],[onclick*="toggleGodMode"],[data-global="god"]')) el.remove();
+        if (typeof state === 'object' && (state.godMode || state.global === 'god')) { state.godMode = false; if (state.global === 'god') { state.global = 'projects'; } }
+      }
+      if (typeof state === 'object') { const role = authenticatedRole(context.getState()); if (state.role !== role) state.role = role; }
+    }
+    const observer = new MutationObserver(() => { if (document.querySelector('#roleSwitch') || (!platformAdmin() && document.querySelector('#godModeToggle'))) reconcile(); });
+    observer.observe(document.body, { childList: true, subtree: true });
+    context.subscribe?.(reconcile); reconcile();
+    return { reconcile, restore() { observer.disconnect(); global.toggleGodMode = originalToggle; global.openGlobal = originalGlobal; global.setRole = originalSetRole; } };
+  }
   async function installProduction(context) {
     // Production metadata belongs in the adapter layer, never in immutable reference scripts.
     if (typeof TOOLS === 'object' && TOOLS.refuse_calculator) Object.assign(TOOLS.refuse_calculator, {status:'live',source:'Recorded workflow integrated (internal records only)'});
     if (typeof state === 'object') state.role = authenticatedRole(context.getState());
     if (typeof state === 'object' && state.mode === 'standalone') await context.setMode('standalone');
+    global.V1CloneRuntime.controllers.chromeLock = installProductionChromeLock(context);
     global.V1CloneRuntime.controllers.scaffolds = global.V1CloneScaffolds.install({ context });
     global.V1CloneRuntime.controllers.compliance = global.V1CloneComplianceTools.install({ context });
     global.V1CloneRuntime.controllers.documents = global.V1CloneDocuments.install({ context });

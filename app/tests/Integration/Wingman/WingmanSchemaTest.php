@@ -17,6 +17,8 @@ final class WingmanSchemaTest extends MariaDbTestCase
         self::assertSame([
             'wingman_audit_records', 'wingman_citations', 'wingman_conversations', 'wingman_knowledge_chunks',
             'wingman_messages', 'wingman_suggestion_feedback', 'wingman_suggestions',
+            // Added by migration 0062_wingman_tutorial_progress.
+            'wingman_tutorial_progress',
         ], $tables);
 
         $fullText = $this->pdo->query("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='wingman_knowledge_chunks' AND index_name='ft_wingman_knowledge' AND index_type='FULLTEXT'")->fetchColumn();

@@ -18,6 +18,7 @@ final readonly class AuthenticationRoutes
         private Middleware $loginLimit,
         private Middleware $passwordResetLimit,
         private ?LegalNoticeController $legalNotices = null,
+        private ?Middleware $resendLimit = null,
     ) {}
 
     public function register(Router $router): void
@@ -27,7 +28,8 @@ final readonly class AuthenticationRoutes
         }
         $router->post('/api/v1/registrations', $this->through($this->registrationLimit, $this->registration->create(...)));
         $router->post('/api/v1/registrations/verify-email', $this->registration->verifyEmail(...));
-        $router->post('/api/v1/registrations/resend-verification', $this->through($this->registrationLimit, $this->registration->resendVerification(...)));
+        // Own limit (3 per email per hour) so resends never use up sign-ups from a shared office IP.
+        $router->post('/api/v1/registrations/resend-verification', $this->through($this->resendLimit ?? $this->registrationLimit, $this->registration->resendVerification(...)));
         $router->post('/api/v1/sessions', $this->through($this->loginLimit, $this->authentication->login(...)));
         $router->delete('/api/v1/session', $this->authentication->logout(...));
         $router->get('/api/v1/session', $this->authentication->current(...));

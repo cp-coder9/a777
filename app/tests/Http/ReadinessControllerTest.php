@@ -43,4 +43,24 @@ final class ReadinessControllerTest extends TestCase
         self::assertStringNotContainsString('secret', $response->body());
         self::assertSame('unavailable', $response->json()['data']['components']['mail']['status']);
     }
+
+    public function testLegalNoticesAreARequiredComponentAndDetailIsOnlyForAllowedCallers(): void
+    {
+        $controller = new ReadinessController(
+            static fn (): bool => true,
+            static fn (): bool => true,
+            static fn (): bool => true,
+            static fn (): bool => true,
+            static fn (): bool => false,
+            static fn (Request $request): bool => $request->header('X-Test-Admin') === '1',
+        );
+
+        $public = $controller(Request::json('GET', '/api/v1/readiness'));
+        self::assertSame(503, $public->status());
+        self::assertSame(['status' => 'unavailable'], $public->json()['data']);
+
+        $admin = $controller(Request::json('GET', '/api/v1/readiness', ['X-Test-Admin' => '1']));
+        self::assertSame('unavailable', $admin->json()['data']['components']['legal_notices']['status']);
+        self::assertSame('ready', $admin->json()['data']['components']['jobs']['status']);
+    }
 }

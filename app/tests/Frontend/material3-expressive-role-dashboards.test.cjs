@@ -58,7 +58,7 @@ test('desktop and mobile command use real shell with explicitly synthetic transp
  const guidance=await page.locator('[data-role-dashboard]').innerText();
  await page.locator('#productionRoleLens').selectOption('engineer');
  assert.equal(await page.locator('[data-role-dashboard]').innerText(),guidance,'presentation lens cannot change saved-profile authority or tools');
- const output='E:/Hermes/home/cache/scratch/material3expressive-role-dashboards';fs.mkdirSync(output,{recursive:true});
+ const output=require('node:path').join(require('node:os').tmpdir(),'material3expressive-role-dashboards');fs.mkdirSync(output,{recursive:true});
  await page.screenshot({path:path.join(output,`command-${viewport.width}.png`),fullPage:true});
  assert.equal(await page.locator('[data-role-dashboard]').evaluate(e=>getComputedStyle(e).display),'grid');
  assert.equal(await page.locator('[data-role-dashboard]').evaluate(e=>e.scrollWidth<=e.clientWidth),true);

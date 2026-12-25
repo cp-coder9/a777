@@ -32,15 +32,17 @@ final class ProductionNativeRoleWorkflowHttpTest extends MariaDbTestCase
         }
         $project=$kernel->handle($this->json('/api/v1/projects',$headers['owner'],['projectCode'=>'SYNTH-ROLE','projectName'=>'Synthetic disposable workflow','clientName'=>'Synthetic fixture only','municipality'=>'Test municipality','propertyReference'=>'Synthetic reference','propertyUse'=>'Residential','landUseNotes'=>'Not a real property','leadProfessionalRole'=>'architect']));
         self::assertSame(201,$project->status(),$project->body());$projectId=$project->json()['data']['projectId'];
+        // ARC-2: members and viewers only reach a project they are on the team of.
+        foreach(['member','viewer'] as $teamRole){self::assertSame(404,$kernel->handle(Request::json('GET','/api/v1/projects/'.$projectId,$headers[$teamRole]))->status());$this->addToProjectTeam($org,$projectId,$users[$teamRole],$users['owner']);self::assertSame(200,$kernel->handle(Request::json('GET','/api/v1/projects/'.$projectId,$headers[$teamRole]))->status());}
         $body=['toolId'=>'boq_takeoff','input'=>['title'=>'Synthetic measurement','currency'=>'ZAR','contingencyPercent'=>0,'items'=>[['description'=>'Synthetic line','quantity'=>2,'unit'=>'m2','rate'=>3]]],'assignment'=>['mode'=>'internal_project','projectId'=>$projectId],'issueImmediately'=>false,'issueReason'=>null];
         self::assertSame(403,$kernel->handle($this->json('/api/v1/toolbox/runs',$headers['viewer'],$body))->status());
         $run=$kernel->handle($this->json('/api/v1/toolbox/runs',$headers['owner'],$body));self::assertSame(201,$run->status(),$run->body());$runId=$run->json()['data']['id'];
         $history=$kernel->handle(Request::json('GET','/api/v1/toolbox/runs?limit=100',$headers['owner']));$saved=array_column($history->json()['data'],null,'id')[$runId];self::assertSame('completed',$saved['status']);self::assertSame(600,$saved['output']['totalCents']);
         $sql=$this->pdo->prepare('SELECT status FROM tool_runs WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:o)');$sql->execute(['id'=>$runId,'o'=>$org]);self::assertSame('completed',$sql->fetchColumn());
-        $exports=$kernel->handle(Request::json('GET','/api/v1/toolbox/runs/'.$runId.'/exports',$headers['owner']));self::assertSame(200,$exports->status(),$exports->body());self::assertCount(3,$exports->json()['data']);
+        $exports=$kernel->handle(Request::json('GET','/api/v1/toolbox/runs/'.$runId.'/exports',$headers['owner']));self::assertSame(200,$exports->status(),$exports->body());self::assertCount(4,$exports->json()['data']);self::assertContains('application/pdf',array_column($exports->json()['data'],'mime_type'));
         foreach($exports->json()['data'] as $artifact){
             $download=$kernel->handle(Request::json('GET','/api/v1/toolbox/exports/'.$artifact['id'],$headers['owner']));
-            self::assertSame(200,$download->status(),$download->body());self::assertSame($artifact['mime_type'],$download->header('Content-Type'));self::assertSame($artifact['sha256'],hash('sha256',$download->body()));self::assertSame($artifact['sha256'],$download->header('X-Content-Sha256'));self::assertStringContainsString($artifact['filename'],$download->header('Content-Disposition'));
+            self::assertSame(200,$download->status(),$download->body());self::assertSame($artifact['mime_type'],$download->header('Content-Type'));self::assertSame($artifact['sha256'],hash('sha256',$download->body()));if($artifact['mime_type']==='application/pdf'){self::assertStringStartsWith('%PDF-',$download->body());self::assertStringContainsString('%%EOF',$download->body());}self::assertSame($artifact['sha256'],$download->header('X-Content-Sha256'));self::assertStringContainsString($artifact['filename'],$download->header('Content-Disposition'));
             self::assertSame(403,$kernel->handle(Request::json('GET','/api/v1/toolbox/exports/'.$artifact['id'],$headers['viewer']))->status());
             self::assertSame(404,$kernel->handle(Request::json('GET','/api/v1/toolbox/exports/'.$artifact['id'],$headers['member']))->status());
         }
@@ -55,12 +57,23 @@ final class ProductionNativeRoleWorkflowHttpTest extends MariaDbTestCase
         $submitted=$kernel->handle($this->json('/api/v1/verifications',$headers['member'],$verification));self::assertSame(201,$submitted->status(),$submitted->body());$verificationId=$submitted->json()['data']['id'];
         $review=['decision'=>'manually_reviewed','note'=>'Synthetic software-transition fixture; not professional evidence.','humanConfirmed'=>true];
         self::assertSame(403,$kernel->handle($this->json('/api/v1/verifications/'.$verificationId.'/review',$headers['member'],$review))->status());
-        $reviewed=$kernel->handle($this->json('/api/v1/verifications/'.$verificationId.'/review',$headers['owner'],$review));self::assertSame(200,$reviewed->status(),$reviewed->body());self::assertSame('manually_reviewed',$reviewed->json()['data']['grade']);
-        $queue=$kernel->handle(Request::json('GET','/api/v1/verification-review-queue',$headers['owner']));self::assertNotContains($verificationId,array_column($queue->json()['data'],'id'));
+        // ARC-3: the firm owner can no longer approve a colleague. An independent platform trust verifier in another firm can.
+        self::assertSame(403,$kernel->handle($this->json('/api/v1/verifications/'.$verificationId.'/review',$headers['owner'],$review))->status());
+        $verifierOrg=Identifier::generate();$verifier=Identifier::generate();
+        $this->pdo->prepare("INSERT INTO organisations(id,name,slug,status) VALUES(UNHEX(:id),'Independent verifier fixture',:slug,'active')")->execute(['id'=>$verifierOrg,'slug'=>'verifier-'.substr($verifierOrg,0,8)]);
+        $this->pdo->prepare("INSERT INTO users(id,email,password_hash,status,email_verified_at) VALUES(UNHEX(:id),:email,'test-fixture-not-a-login','active',UTC_TIMESTAMP(6))")->execute(['id'=>$verifier,'email'=>'verifier-'.substr($verifierOrg,0,8).'@example.test']);
+        $this->pdo->prepare("INSERT INTO organisation_memberships(id,organisation_id,user_id,role,status) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:u),'member','active')")->execute(['id'=>Identifier::generate(),'o'=>$verifierOrg,'u'=>$verifier]);
+        $this->grantPlatformRole($verifier,'trust_verifier');
+        $verifierSession=$sessions->rotate($verifier);$verifierHeaders=['Cookie'=>'architex_session='.$verifierSession->token,'X-Organisation-Id'=>$verifierOrg,'X-CSRF-Token'=>$verifierSession->csrfToken];
+        $pending=$kernel->handle(Request::json('GET','/api/v1/verification-review-queue',$verifierHeaders));self::assertSame(200,$pending->status(),$pending->body());self::assertContains($verificationId,array_column($pending->json()['data'],'id'));
+        $reviewed=$kernel->handle($this->json('/api/v1/verifications/'.$verificationId.'/review',$verifierHeaders,$review));self::assertSame(200,$reviewed->status(),$reviewed->body());self::assertSame('manually_reviewed',$reviewed->json()['data']['grade']);
+        $queue=$kernel->handle(Request::json('GET','/api/v1/verification-review-queue',$verifierHeaders));self::assertNotContains($verificationId,array_column($queue->json()['data'],'id'));
         $own=$kernel->handle(Request::json('GET','/api/v1/verifications',$headers['member']));self::assertSame('manually_reviewed',array_column($own->json()['data'],null,'id')[$verificationId]['grade']);
         $sql=$this->pdo->prepare('SELECT grade FROM verification_records WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:o)');$sql->execute(['id'=>$verificationId,'o'=>$org]);self::assertSame('manually_reviewed',$sql->fetchColumn());
         $self=$kernel->handle($this->json('/api/v1/verifications',$headers['owner'],$verification));$ownId=$self->json()['data']['id'];
-        $denied=$kernel->handle($this->json('/api/v1/verifications/'.$ownId.'/review',$headers['owner'],$review));self::assertSame(422,$denied->status(),$denied->body());self::assertSame('self_review_forbidden',$denied->json()['error']['code']);
+        $denied=$kernel->handle($this->json('/api/v1/verifications/'.$ownId.'/review',$headers['owner'],$review));self::assertSame(403,$denied->status(),$denied->body());self::assertSame('review_permission_denied',$denied->json()['error']['code']);
+        $verifierOwn=$kernel->handle($this->json('/api/v1/verifications',$verifierHeaders,$verification));self::assertSame(201,$verifierOwn->status(),$verifierOwn->body());
+        $selfReview=$kernel->handle($this->json('/api/v1/verifications/'.$verifierOwn->json()['data']['id'].'/review',$verifierHeaders,$review));self::assertSame(403,$selfReview->status(),$selfReview->body());self::assertSame('self_review_forbidden',$selfReview->json()['error']['code']);
     }
     private function json(string $path,array $headers,array $body):Request{return Request::json('POST',$path,$headers+['Content-Type'=>'application/json'],json_encode($body,JSON_THROW_ON_ERROR));}
 }
