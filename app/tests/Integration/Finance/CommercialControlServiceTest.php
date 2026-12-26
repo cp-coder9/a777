@@ -363,6 +363,34 @@ final class CommercialControlServiceTest extends IntegrationBoundaryTestCase
         $service->getBaseline($otherOrganisation, $otherUser, $baseline['id']);
     }
 
+    public function testFormallyAppointedLeadProfessionalMayApproveVariationButOtherMembersMayNot(): void
+    {
+        [$organisationId, $ownerId, $projectId, $appointmentId, $qsId] = $this->formallyIssuedAppointment();
+        $service = new CommercialControlService($this->pdo);
+        $baseline = $service->createBaseline($organisationId, $ownerId, 'owner', $projectId, [
+            'appointmentId' => $appointmentId, 'contractSumCents' => 10_000_000, 'currency' => 'ZAR', 'vatIncluded' => true,
+            'contingencyCents' => 0, 'retentionBasisPoints' => 500, 'humanConfirmed' => true, 'reason' => 'Reviewed baseline.',
+        ]);
+        $variation = $service->createVariation($organisationId, $ownerId, 'owner', $baseline['id'], [
+            'reference' => 'VO-LEAD', 'title' => 'Extra brackets', 'description' => 'Brackets at landings.', 'amountCents' => 100_000, 'timeImpactDays' => 0,
+        ]);
+        $variation = $service->submitVariation($organisationId, $ownerId, 'owner', $variation['id'], $variation['version'], true, 'Submitted.');
+        try {
+            $service->decideVariation($organisationId, $qsId, 'member', $variation['id'], ['approvalType' => 'lead_professional', 'decision' => 'approved', 'reason' => 'Not the lead.', 'humanConfirmed' => true]);
+            self::fail('A QS who is not the appointed lead professional must not approve as lead professional.');
+        } catch (CommercialControlException $e) {
+            self::assertSame('commercial_variation_approval_permission_denied', $e->reason);
+        }
+        // The owner confirmed and formally issued the appointment, so they are the appointed lead professional.
+        $decided = $service->decideVariation($organisationId, $ownerId, 'owner', $variation['id'], ['approvalType' => 'lead_professional', 'decision' => 'approved', 'reason' => 'Appointed lead professional checked scope.', 'humanConfirmed' => true]);
+        self::assertContains('lead_professional', array_column($decided['approvals'], 'approvalType'));        try {
+            $service->decideVariation($organisationId, $ownerId, 'owner', $variation['id'], ['approvalType' => 'client', 'decision' => 'approved', 'reason' => 'Same person again.', 'humanConfirmed' => true]);
+            self::fail('The lead professional must not also record the client approval on the same variation.');
+        } catch (CommercialControlException $e) {
+            self::assertSame('commercial_variation_approval_same_person', $e->reason);
+        }
+    }
+
     /** @return array{string,string,string,string,string,string} */
     private function formallyIssuedAppointment(): array
     {

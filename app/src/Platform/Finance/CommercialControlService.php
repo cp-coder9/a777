@@ -529,6 +529,10 @@ final readonly class CommercialControlService
             $this->assertMember($organisationId, $userId, $actualRole, ['owner', 'admin', 'member']);
             $variation = $this->variationRow($organisationId, $variationId, true); if ($variation['status'] !== 'under_review') throw new CommercialControlException('commercial_variation_not_under_review');
             $this->assertApprovalAuthority($organisationId, $userId, $actualRole, (string)$variation['project_id'], $type);
+            // Three-party control: one person may record only one of the three approval types on a variation.
+            $own = $this->pdo->prepare('SELECT approval_type FROM commercial_variation_approvals WHERE variation_id=UNHEX(:variation) AND decided_by=UNHEX(:user) AND approval_type<>:type LIMIT 1');
+            $own->execute(['variation' => $variationId, 'user' => $userId, 'type' => $type]);
+            if ($own->fetchColumn() !== false) throw new CommercialControlException('commercial_variation_approval_same_person');
             try {
                 $this->pdo->prepare('INSERT INTO commercial_variation_approvals(id,organisation_id,variation_id,approval_type,decision,reason,decided_by) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:variation),:type,:decision,:reason,UNHEX(:user))')->execute(['id' => Identifier::generate(), 'o' => $organisationId, 'variation' => $variationId, 'type' => $type, 'decision' => $decision, 'reason' => $reason, 'user' => $userId]);
             } catch (Throwable $exception) { throw new CommercialControlException('commercial_variation_approval_conflict'); }
@@ -685,7 +689,15 @@ final readonly class CommercialControlService
         $sql = 'SELECT t.id FROM project_team_members t JOIN projects p ON p.id=t.project_id AND p.organisation_id=t.organisation_id WHERE t.organisation_id=UNHEX(:o) AND t.project_id=UNHEX(:p) AND t.user_id=UNHEX(:u) AND t.status=\'active\'';
         if ($discipline !== null) $sql .= ' AND t.discipline=:discipline'; else $sql .= ' AND t.discipline=p.lead_professional_role';
         $statement = $this->pdo->prepare($sql.' FOR UPDATE'); $values = ['o' => $organisationId, 'p' => $projectId, 'u' => $userId]; if ($discipline !== null) $values['discipline'] = $discipline; $statement->execute($values);
-        if (count($statement->fetchAll(PDO::FETCH_COLUMN)) !== 1) throw new CommercialControlException('commercial_variation_approval_permission_denied');
+        if (count($statement->fetchAll(PDO::FETCH_COLUMN)) === 1) return;
+        if ($discipline === null) {
+            // The professional who confirmed and formally issued the project's current appointment is the lead
+            // professional, even though they never invite themselves onto their own project team.
+            $appointed = $this->pdo->prepare("SELECT a.id FROM professional_appointments a JOIN projects p ON p.id=a.project_id AND p.organisation_id=a.organisation_id WHERE a.organisation_id=UNHEX(:o) AND a.project_id=UNHEX(:p) AND a.professional_confirmed_by=UNHEX(:u) AND a.status='confirmed' AND a.formally_issued_at IS NOT NULL AND p.lead_professional_role IS NOT NULL AND p.lead_professional_role<>'' LIMIT 1");
+            $appointed->execute(['o' => $organisationId, 'p' => $projectId, 'u' => $userId]);
+            if ($appointed->fetchColumn() !== false) return;
+        }
+        throw new CommercialControlException('commercial_variation_approval_permission_denied');
     }
 
     /** @param list<string> $allowed */
