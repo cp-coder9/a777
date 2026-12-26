@@ -49,6 +49,6 @@ final class JobTicketMarketplaceWorkspaceTest extends TestCase
         self::assertStringContainsString('.jtm-empty{color:#50645f',$css);
         self::assertStringContainsString('/assets/css/job-ticket-marketplace.css',$app);
         self::assertStringContainsString('/assets/js/job-ticket-marketplace.js',$app);
-        self::assertStringContainsString('freelancer-job-ticket-marketplace',$front);
+        self::assertStringContainsString('toolbox/standalone/[a-z0-9-]+',$front); // every standalone tool route, the job ticket marketplace included
     }
 }

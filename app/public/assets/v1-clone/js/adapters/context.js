@@ -16,7 +16,9 @@
       api.setCsrf(session.csrfToken);
       const projects = await api.get('/projects');
       if (!Array.isArray(projects)) throw Error('Invalid authorised project response.');
-      Object.assign(state, { session, projects, organisationId: membership.organisationId, selectedProjectId: projects[0]?.id || null, rememberedProjectId: projects[0]?.id || null, mode: 'project', ready: true });
+      const preferred = global.ArchitexApi?.preferredProject?.();
+      const firstId = (projects.find(project => project.id === preferred) || projects[0])?.id || null;
+      Object.assign(state, { session, projects, organisationId: membership.organisationId, selectedProjectId: firstId, rememberedProjectId: firstId, mode: 'project', ready: true });
       emit(); return getState();
     }
     async function selectProject(id) {

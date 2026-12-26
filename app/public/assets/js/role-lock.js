@@ -14,7 +14,9 @@
   fetch('/api/v1/session', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
     .then(json)
     .then(function (s) {
-      const m = ((s && (s.data || s).memberships) || [])[0];
+      const all = (s && (s.data || s).memberships) || [];
+      let active = null; try { active = window.localStorage.getItem('architex.activeOrganisationId'); } catch (e) {}
+      const m = all.find(function (x) { return x && x.organisationId === active; }) || all[0];
       if (!m || !m.organisationId) return null;
       return fetch('/api/v1/role-dashboard', { credentials: 'same-origin', headers: { Accept: 'application/json', 'X-Organisation-Id': m.organisationId } });
     })

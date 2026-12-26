@@ -425,8 +425,9 @@ Native IFC geometry interpretation is unavailable.</textarea></label></div><div 
   }
 
   window.renderGlobalPage = function (id) {
-    return id === 'settings' ? trustWorkspace() : id === 'inbox' ? communicationWorkspace() : originalGlobalPage(id);
+    return id === 'settings' ? trustWorkspace() : id === 'inbox' || id === 'messages' ? communicationWorkspace() : originalGlobalPage(id);
   };
+  window.architexCommunicationWorkspace = communicationWorkspace;
 
   const engineeringToolDefinitions={
     beam_quick_check:{label:'Beam quick check',role:'structural_engineer',fields:[['spanM','Span (m)',6],['udlKnPerM','UDL (kN/m)',10],['pointLoadKn','Midspan point load (kN)',0],['elasticModulusMpa','Elastic modulus (MPa)',200000],['inertiaMm4','Second moment I (mm⁴)',100000000],['sectionModulusMm3','Section modulus Z (mm³)',500000],['allowableStressMpa','User screening stress (MPa)',165],['deflectionLimitRatio','Deflection divisor L/',300]]},
@@ -1171,25 +1172,57 @@ Native IFC geometry interpretation is unavailable.</textarea></label></div><div 
     const membership = session.memberships?.[0];
     if (!membership) throw new Error('No active organisation membership.');
     api.setOrganisation(membership.organisationId);
-    const [projects, inbox, tools] = await Promise.all([api.get('/projects'), api.get('/inbox'), api.get('/tools')]);
-    window.__ARCHITEX_SHELL_STATE__ = Object.freeze({ session, projects:Object.freeze(projects), inbox:Object.freeze(inbox), tools:window.ArchitexToolRegistry.reconcile(TOOLS, tools), selectedProjectId:projects[0]?.id || null });
-    if (projects[0]) window.ArchitexDatum.apply(project, projects[0]);
-    state.role = projects[0]?.effectiveRole || 'client';
+    const [projects, inbox, tools, sharedProjects] = await Promise.all([api.get('/projects'), api.get('/inbox'), api.get('/tools'), loadSharedProjects(session, membership.organisationId)]);
+    const preferred = window.ArchitexApi.preferredProject?.();
+    const first = projects.find(item => item.id === preferred) || projects[0];
+    window.__ARCHITEX_SHELL_STATE__ = Object.freeze({ session, projects:Object.freeze(projects), sharedProjects:Object.freeze(sharedProjects), inbox:Object.freeze(inbox), tools:window.ArchitexToolRegistry.reconcile(TOOLS, tools), selectedProjectId:first?.id || null });
+    if (first) window.ArchitexDatum.apply(project, first);
+    state.role = first?.effectiveRole || 'client';
     window.setRole = () => showToast('Production access follows your verified organisation role.');
     root.dataset.shellState = projects.length ? 'ready' : 'empty';
     if (window.ArchitexPublicAccess) window.ArchitexPublicAccess.showWorkspace();
     renderAll();
     if (!projects.length) renderEmptyProjects(session);
   }
+  // Projects in the other organisations the user belongs to: project teams they were invited to and accepted.
+  // Each list is read with that organisation's own scope, so the server decides what the user may see.
+  async function loadSharedProjects(session, activeOrganisationId) {
+    const out = [];
+    for (const member of (session.memberships || [])) {
+      if (!member?.organisationId || member.organisationId === activeOrganisationId) continue;
+      try {
+        const client = new window.ArchitexApi.ApiClient();
+        client.setOrganisation(member.organisationId);
+        const list = await client.get('/projects');
+        if (Array.isArray(list)) for (const item of list) out.push({ id:item.id, name:item.name, organisationId:member.organisationId });
+      } catch (error) { /* an organisation the user cannot read projects in adds nothing */ }
+    }
+    return out;
+  }
   function syncProjectSelector(projects, session, inbox) {
     const selector = document.querySelector('#navigator select');
     if (!selector) return;
     selector.id = 'activeProjectSelector'; selector.name = 'activeProjectId'; selector.setAttribute('aria-label', 'Active project');
-    selector.replaceChildren(...projects.map(item => Object.assign(document.createElement('option'), { value:item.id, textContent:item.name, selected:item.id === window.__ARCHITEX_SHELL_STATE__.selectedProjectId })));
+    const shared = window.__ARCHITEX_SHELL_STATE__.sharedProjects || [];
+    const own = projects.map(item => Object.assign(document.createElement('option'), { value:item.id, textContent:item.name, selected:item.id === window.__ARCHITEX_SHELL_STATE__.selectedProjectId }));
+    if (shared.length) {
+      const group = document.createElement('optgroup'); group.label = 'Projects in your other organisations';
+      group.append(...shared.map(item => Object.assign(document.createElement('option'), { value:item.id, textContent:item.name })));
+      [...group.children].forEach((option, i) => { option.dataset.organisationId = shared[i].organisationId; });
+      selector.replaceChildren(...own, group);
+    } else selector.replaceChildren(...own);
     selector.onchange = null;
     selector.addEventListener('change', () => {
+      const option = selector.selectedOptions[0];
+      if (option?.dataset.organisationId) {
+        // Switching to a project in another organisation switches the whole workspace to that organisation.
+        window.ArchitexApi.setActiveOrganisation(option.dataset.organisationId, option.value);
+        location.reload();
+        return;
+      }
       const selected = projects.find(item => item.id === selector.value);
       if (!selected) return;
+      window.ArchitexApi.setActiveOrganisation?.(session.memberships?.[0]?.organisationId, selected.id);
       window.ArchitexDatum.apply(project, selected);
       state.role = selected.effectiveRole || 'client';
       window.__ARCHITEX_SHELL_STATE__ = Object.freeze({ ...window.__ARCHITEX_SHELL_STATE__, selectedProjectId:selected.id });
@@ -1439,8 +1472,8 @@ Native IFC geometry interpretation is unavailable.</textarea></label></div><div 
   window.refreshMobileDecisionCentre=hydrateMobileDecisionCentre;
 
   const previousOperatingGlobalPage=window.renderGlobalPage,previousOperatingNavigator=window.renderNavigator,previousOperatingInspector=window.renderInspector;
-  window.mobileDecisionCentre=mobileDecisionCentre;window.renderGlobalPage=function(id){if(id==='inbox')return mobileDecisionCentre();return previousOperatingGlobalPage(id);};
-  window.renderNavigator=function(){if(state.global!=='inbox'||state.tool){previousOperatingNavigator();return;}document.getElementById('navigator').innerHTML=`<div class="nav-head"><div class="nav-compact-mark" title="Mobile Decision Centre">${icon('action_centre',27)}</div><div class="kicker">Daily project loop</div><div class="nav-title">Mobile Decision Centre</div><div class="nav-sub">Role-aware decisions from every implemented project module.</div></div><div class="nav-section"><div class="nav-heading">Attention</div><button class="nav-row active" onclick="openOperatingSection('decisionItemList')"><span class="nav-icon">${icon('action_centre',21)}</span><span class="nav-label">Needs attention</span><span class="badge">${operatingState.summary?.attentionCount||0}</span></button><button class="nav-row" onclick="openOperatingSection('operatingProjectList')"><span class="nav-icon">${icon('projects',21)}</span><span class="nav-label">Project snapshots</span></button><button class="nav-row" onclick="openOperatingSection('apiCapabilityList')"><span class="nav-icon">${icon('integration',21)}</span><span class="nav-label">API parity</span></button><button class="nav-row" onclick="openOperatingSection('releaseGateHistory')"><span class="nav-icon">${icon('approvals_queue',21)}</span><span class="nav-label">Release gates</span></button><button class="nav-row" onclick="openGlobal('cpd')"><span class="nav-icon">${icon('cpd_learning',21)}</span><span class="nav-label">CPD Learning Hub</span></button></div><div class="nav-note"><b>Decision contract:</b><br>Advisory, awaiting human, blocked, ready or completed. Sensitive completion always requires accountable confirmation.</div>`;};
+  window.mobileDecisionCentre=mobileDecisionCentre;window.renderGlobalPage=function(id){if(id==='inbox')return mobileDecisionCentre();if(id==='messages')return window.architexCommunicationWorkspace();return previousOperatingGlobalPage(id);};
+  window.renderNavigator=function(){if(state.global!=='inbox'||state.tool){previousOperatingNavigator();return;}document.getElementById('navigator').innerHTML=`<div class="nav-head"><div class="nav-compact-mark" title="Mobile Decision Centre">${icon('action_centre',27)}</div><div class="kicker">Daily project loop</div><div class="nav-title">Mobile Decision Centre</div><div class="nav-sub">Role-aware decisions from every implemented project module.</div></div><div class="nav-section"><div class="nav-heading">Attention</div><button class="nav-row active" onclick="openOperatingSection('decisionItemList')"><span class="nav-icon">${icon('action_centre',21)}</span><span class="nav-label">Needs attention</span><span class="badge">${operatingState.summary?.attentionCount||0}</span></button><button class="nav-row" id="navProjectMessages" onclick="openGlobal('messages')"><span class="nav-icon">${icon('inbox',21)}</span><span class="nav-label">Project messages</span></button><button class="nav-row" onclick="openOperatingSection('operatingProjectList')"><span class="nav-icon">${icon('projects',21)}</span><span class="nav-label">Project snapshots</span></button><button class="nav-row" onclick="openOperatingSection('apiCapabilityList')"><span class="nav-icon">${icon('integration',21)}</span><span class="nav-label">API parity</span></button><button class="nav-row" onclick="openOperatingSection('releaseGateHistory')"><span class="nav-icon">${icon('approvals_queue',21)}</span><span class="nav-label">Release gates</span></button><button class="nav-row" onclick="openGlobal('cpd')"><span class="nav-icon">${icon('cpd_learning',21)}</span><span class="nav-label">CPD Learning Hub</span></button></div><div class="nav-note"><b>Decision contract:</b><br>Advisory, awaiting human, blocked, ready or completed. Sensitive completion always requires accountable confirmation.</div>`;};
   window.renderInspector=function(){if(state.global!=='inbox'||state.tool){previousOperatingInspector();return;}document.getElementById('inspectTitle').textContent='Operating system guardrails';document.getElementById('inspectSub').textContent='Project facts';document.getElementById('inspectBody').innerHTML='<div class="inspect-note"><b>One project-facing decision model</b><br>Messages, approvals, documents, municipal, finance, site, closeout, CPD, agents and release evidence use the same status and human-gate vocabulary.</div><div class="inspect-block"><h4>HUMAN GATES</h4><p>Review and approval<br>Signature<br>Municipal submission<br>Professional certification<br>Payment release<br>Closeout acceptance</p></div><div class="inspect-block"><h4>AI BOUNDARY</h4><p>AI may draft: yes<br>AI may recommend: yes<br>AI may execute: no<br>Moves money: no</p></div>';};
   window.openOperatingSection=id=>document.getElementById(id)?.scrollIntoView({behavior:'smooth',block:'start'});
 })();

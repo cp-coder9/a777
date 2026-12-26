@@ -20,7 +20,7 @@ final class V1ExtractionTest extends TestCase
         self::assertStringContainsString('name="projectSelector" aria-label="Active project"', $html);
         self::assertStringContainsString('name="feedback" aria-label="Feedback description"', $html);
         self::assertStringContainsString('id="datumZoom" name="datumZoom" aria-label="Datum zoom"', $html);
-        self::assertStringContainsString('id="roleLens" name="roleLens" aria-label="Viewing role"', $html);
+        self::assertStringContainsString('id="roleLens" aria-label="Your professional role"', $html); // header shows the signed-in role; no role picker
         self::assertStringContainsString('href="/assets/css/community.css"', $html);
         self::assertStringContainsString('href="/assets/css/demo-sandbox.css"', $html);
         self::assertStringContainsString('src="/assets/js/demo-sandbox.js"', $html);
