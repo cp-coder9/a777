@@ -21,7 +21,7 @@ final readonly class ProjectTeamService
         $this->assertProjectManager($organisationId,$projectId,$inviterId);
         $discipline=$this->text($discipline,80,'invalid_discipline');$roleLabel=$this->text($roleLabel,120,'invalid_role_label');
         if(hash_equals(strtolower($inviterId),strtolower($candidateId)))throw new TeamException('self_invitation_forbidden');
-        $grade=$this->verificationGrade($candidateId);if($grade===null)throw new TeamException('candidate_verification_required');
+        $grade=$this->teamGrade($candidateId);
         return $this->transaction(function()use($organisationId,$projectId,$inviterId,$candidateId,$discipline,$roleLabel,$grade):array{
             $existing=$this->pdo->prepare("SELECT LOWER(HEX(id)) id,status FROM project_team_members WHERE project_id=UNHEX(:project_id) AND user_id=UNHEX(:user_id) AND discipline=:discipline AND status IN ('invited','active') FOR UPDATE");
             $existing->execute(['project_id'=>$projectId,'user_id'=>$candidateId,'discipline'=>$discipline]);$row=$existing->fetch();
@@ -42,7 +42,7 @@ final readonly class ProjectTeamService
         return $this->transaction(function()use($userId,$invitationId):array{
             $statement=$this->pdo->prepare("SELECT LOWER(HEX(id)) id,LOWER(HEX(organisation_id)) organisation_id,LOWER(HEX(project_id)) project_id,LOWER(HEX(invited_by)) invited_by,discipline,role_label,verification_grade,status FROM project_team_members WHERE id=UNHEX(:id) AND user_id=UNHEX(:user_id) FOR UPDATE");$statement->execute(['id'=>$invitationId,'user_id'=>$userId]);$row=$statement->fetch();
             if(!is_array($row)||$row['status']!=='invited')throw new TeamException('invitation_not_found');
-            $current=$this->verificationGrade($userId);if($current===null)throw new TeamException('candidate_verification_required');
+            $current=$this->teamGrade($userId);
             $this->pdo->prepare("UPDATE project_team_members SET status='active',verification_grade=:grade,accepted_at=UTC_TIMESTAMP(6) WHERE id=UNHEX(:id) AND status='invited'")->execute(['grade'=>$current,'id'=>$invitationId]);$this->grantProjectMembership((string)$row['organisation_id'],$userId,$invitationId);
             $this->inbox((string)$row['organisation_id'],(string)$row['project_id'],(string)$row['invited_by'],'project_team_invitation_accepted','Project invitation accepted',$row['role_label'].' accepted the team invitation.',['teamMemberId'=>$invitationId,'acceptedBy'=>$userId]);
             $this->audit->append((string)$row['organisation_id'],$userId,'project_team.accepted','project_team_member',$invitationId,['projectId'=>$row['project_id'],'discipline'=>$row['discipline'],'verificationGrade'=>$current]);
@@ -135,6 +135,41 @@ final readonly class ProjectTeamService
         if((int)$active->fetchColumn()>0)return;
         $this->pdo->prepare("UPDATE organisation_memberships SET status='revoked' WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u) AND role='member'")->execute(['o'=>$organisationId,'u'=>$userId]);
         $this->audit->append($organisationId,$userId,'organisation_membership.project_team_revoked','organisation_membership',$userId,['role'=>'member']);
+    }
+    /**
+     * Roles that are not a registered profession. A client or a supplier has no council registration to verify,
+     * so the project owner can invite them to the team without one; they join with grade 'not_required'.
+     * Every other role (architect, engineer, QS, contractor, subcontractor, ...) still needs a reviewed or
+     * externally verified professional registration before they can be invited or accept.
+     */
+    public const REGISTRATION_NOT_REQUIRED=['client','supplier'];
+    private function teamGrade(string $userId):string
+    {
+        $grade=$this->verificationGrade($userId);if($grade!==null)return $grade;
+        $role=$this->candidateRole($userId);
+        if($role!==null&&in_array($role,self::REGISTRATION_NOT_REQUIRED,true))return 'not_required';
+        throw new TeamException('candidate_verification_required');
+    }
+    /**
+     * A client or a supplier is not in the professional directory, so the project owner invites them by the email
+     * they signed up with. Only an active account with a verified email resolves; anything else is candidate_not_found,
+     * the same answer as an unknown id.
+     */
+    public function candidateByEmail(string $email):string
+    {
+        $email=strtolower(trim($email));if($email===''||mb_strlen($email)>254||filter_var($email,FILTER_VALIDATE_EMAIL)===false)throw new TeamException('candidate_not_found');
+        $statement=$this->pdo->prepare("SELECT LOWER(HEX(id)) FROM users WHERE LOWER(email)=:email AND status='active' AND email_verified_at IS NOT NULL LIMIT 1");
+        $statement->execute(['email'=>$email]);$id=$statement->fetchColumn();
+        if(!is_string($id))throw new TeamException('candidate_not_found');
+        return $id;
+    }
+    /** The role the user signed up as (their own registration profile), else their professional profile. */
+    private function candidateRole(string $userId):?string
+    {
+        $statement=$this->pdo->prepare("SELECT r.role_key FROM registration_profiles r JOIN organisation_memberships m ON m.organisation_id=r.organisation_id AND m.user_id=r.user_id AND m.role='owner' WHERE r.user_id=UNHEX(:u) ORDER BY r.created_at ASC LIMIT 1");
+        $statement->execute(['u'=>$userId]);$role=$statement->fetchColumn();
+        if(!is_string($role)){$statement=$this->pdo->prepare('SELECT profession FROM professional_profiles WHERE user_id=UNHEX(:u) ORDER BY created_at ASC LIMIT 1');$statement->execute(['u'=>$userId]);$role=$statement->fetchColumn();}
+        return is_string($role)&&$role!==''?$role:null;
     }
     private function verificationGrade(string $userId):?string
     {

@@ -25,7 +25,8 @@ final readonly class TeamController
     {
         try{
             $scope=$this->projectScope($request);if($scope instanceof Response)return$scope;$body=$request->jsonBody();
-            return Response::success($this->service->invite($scope[0],$scope[2],$scope[1],$this->bodyId($body,'candidateId','candidate_not_found'),is_string($body['discipline']??null)?$body['discipline']:'',is_string($body['roleLabel']??null)?$body['roleLabel']:''),status:201);
+            $candidate=is_string($body['candidateEmail']??null)&&trim($body['candidateEmail'])!==''&&!isset($body['candidateId'])?$this->service->candidateByEmail($body['candidateEmail']):$this->bodyId($body,'candidateId','candidate_not_found');
+            return Response::success($this->service->invite($scope[0],$scope[2],$scope[1],$candidate,is_string($body['discipline']??null)?$body['discipline']:'',is_string($body['roleLabel']??null)?$body['roleLabel']:''),status:201);
         }catch(JsonException){return Response::error(400,'invalid_json','Request body must contain valid JSON.');}catch(TeamException $exception){return$this->failure($exception);}
     }
 

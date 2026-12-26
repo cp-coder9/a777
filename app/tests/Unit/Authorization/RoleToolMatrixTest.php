@@ -94,4 +94,15 @@ final class RoleToolMatrixTest extends TestCase
         self::assertContains('iconography_registry', RoleToolMatrix::workspaces('architect', true));
         self::assertNotContains('iconography_registry', RoleToolMatrix::workspaces('architect', false));
     }
+
+    public function testPlatformGrantAddsAdminGovernanceAndAuditTrailToAnyProfile(): void
+    {
+        foreach (['client','architect','supplier'] as $role) {
+            foreach (['admin_governance','audit_trail_viewer'] as $tool) {
+                self::assertContains($tool, RoleToolMatrix::toolbox($role, true), "$role with platform grant must see $tool");
+            }
+        }
+        self::assertNotContains('admin_governance', RoleToolMatrix::toolbox('client', false));
+        self::assertNotContains('audit_trail_viewer', RoleToolMatrix::toolbox('client', false));
+    }
 }

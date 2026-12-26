@@ -13,6 +13,8 @@ final readonly class MigrationExecutionPolicy
         "ALTER TABLE verification_records MODIFY grade ENUM('self_declared','document_uploaded','manually_reviewed','externally_verified','rejected','revoked') NOT NULL",
         "ALTER TABLE verification_records ADD COLUMN IF NOT EXISTS revoked_at DATETIME(6) NULL, ADD COLUMN IF NOT EXISTS revoked_by BINARY(16) NULL, ADD COLUMN IF NOT EXISTS revoke_reason VARCHAR(2000) NULL",
         "ALTER TABLE verification_reviews MODIFY decision ENUM('manually_reviewed','externally_verified','rejected','revoked') NOT NULL",
+        // 0075: a client or supplier joins a project team with grade not_required; an enum extension, safe to re-run.
+        "ALTER TABLE project_team_members MODIFY verification_grade ENUM('manually_reviewed','externally_verified','not_required') NOT NULL",
     ];
 
     public function __construct(private SqlStatementLexer $lexer = new SqlStatementLexer())

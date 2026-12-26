@@ -23,13 +23,31 @@
       const list=Array.isArray(data?.teamMembers)?data.teamMembers:(Array.isArray(data)?data:[]);
       return list.filter(r=>!r.projectId||r.projectId===s.selectedProjectId);
     }
-    async function invite({candidateId,discipline,roleLabel}){
+    async function invite({candidateId,candidateEmail,discipline,roleLabel}){
       const s=scope(true);if(s.readOnly)throw Error('Read-only session.');
-      if(!candidateId||!discipline)throw Error('A candidate and discipline are required.');
-      const saved=unwrap(await context.write(path(s,'team'),{candidateId,discipline,roleLabel:roleLabel||discipline},{readBackPath:path(s,'team')}));current(s);
+      if((!candidateId&&!candidateEmail)||!discipline)throw Error('A candidate and discipline are required.');
+      const body=candidateId?{candidateId,discipline,roleLabel:roleLabel||discipline}:{candidateEmail,discipline,roleLabel:roleLabel||discipline};
+      const saved=unwrap(await context.write(path(s,'team'),body,{readBackPath:path(s,'team')}));current(s);
       const list=await listTeam();current(s);
-      const rec=list.find(r=>r.id===saved?.id||r.candidateId===candidateId);
+      const rec=list.find(r=>r.id===saved?.id||(candidateId&&r.userId===candidateId));
       if(!rec)throw Error('Invitation persistence not verified; refresh before retrying.');return rec;
+    }
+    async function pendingInvitations(){
+      const data=unwrap(await context.read('/team-invitations'));
+      return Array.isArray(data?.invitations)?data.invitations:(Array.isArray(data)?data:[]);
+    }
+    async function acceptInvitation(id){
+      if(!id)throw Error('An invitation is required.');
+      // An accepted invitation leaves the invitee's pending list and makes them a member of the inviting organisation,
+      // so the read-back is: the invitation is gone from /team-invitations and /session lists that organisation.
+      const before=await pendingInvitations();const invitation=before.find(i=>i.id===id);if(!invitation)throw Error('That invitation is no longer pending.');
+      const api=new root.ArchitexApi.ApiClient();
+      const own=unwrap(await api.get('/session'));api.setCsrf(own?.csrfToken);
+      const saved=unwrap(await api.post('/team-invitations/'+encodeURIComponent(id)+'/accept',{}));
+      const after=await pendingInvitations();if(after.some(i=>i.id===id))throw Error('The invitation is still pending; acceptance was not confirmed.');
+      const session=unwrap(await api.get('/session'));
+      if(!(session?.memberships||[]).some(m=>m.organisationId===invitation.organisationId))throw Error('Accepted, but the project organisation is not on your session yet. Refresh.');
+      return {...saved,organisationId:invitation.organisationId,projectId:invitation.projectId};
     }
     async function removeMember(teamMemberId,reason){
       const s=scope(true);if(s.readOnly)throw Error('Read-only session.');
@@ -89,7 +107,7 @@
       const body={name:rule.name,recordType:rule.recordType,payloadPath:rule.payloadPath,operator:rule.operator,comparisonValue:rule.comparisonValue,severity:rule.severity||'medium',recipientRole:rule.recipientRole||'owner',throttleMinutes:rule.throttleMinutes??60};
       return unwrap(await context.write(path(s,'analytics/alert-rules'),body,{readBackPath:path(s,'analytics-workspace')}));
     }
-    return {scope,current,listTeam,invite,removeMember,searchDirectory,saveProfile,submitVerification,reviewQueue,ownVerifications,reviewVerification,analyticsWorkspace,refreshKpis,createAlertRule};
+    return {scope,current,listTeam,invite,pendingInvitations,acceptInvitation,removeMember,searchDirectory,saveProfile,submitVerification,reviewQueue,ownVerifications,reviewVerification,analyticsWorkspace,refreshKpis,createAlertRule};
   }
   root.V1CloneGovernanceAdapter={create,aliases};
 })(window);

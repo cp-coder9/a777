@@ -26,7 +26,14 @@
         const p = unwrap(await context.read('/projects/' + encodeURIComponent(s.selectedProjectId)));
         return p || {};
       }
-      if (def.kind === 'team') return { team: await adapter.listTeam() };
+      if (def.kind === 'team') {
+        const [team, pending, directory] = await Promise.all([
+          adapter.listTeam(),
+          adapter.pendingInvitations().catch(() => []),
+          context.read('/directory/search').then(unwrap).catch(() => []),
+        ]);
+        return { team, pending, directory: Array.isArray(directory) ? directory : [] };
+      }
       if (def.kind === 'directory') {
         const s = adapter.scope(false);
         // A caller with no professional profile yet gets 404 from this endpoint. Treating that as a
@@ -63,8 +70,20 @@
           <tr><th>Effective role</th><td>${f('effectiveRole')}</td></tr>
           </tbody></table></section>`;
       } else if (def.kind === 'team') {
-        const rows = (data.team || []).map(m => `<tr><td>${esc(m.roleLabel || m.discipline || '—')}</td><td>${esc(m.candidateId || m.userId || '—')}</td><td><span class="pill">${esc(m.status || 'active')}</span></td></tr>`).join('') || '<tr><td colspan="3">No team members.</td></tr>';
-        bodyHtml = `<section class="panel"><h2>Project team</h2><table class="table"><thead><tr><th>Role</th><th>Member</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></section>`;
+        const rows = (data.team || []).map(m => `<tr><td>${esc(m.roleLabel || m.discipline || '—')}</td><td>${esc(m.displayName || m.email || m.userId || '—')}</td><td>${esc(String(m.verificationGrade || '').replaceAll('_',' ') || '—')}</td><td><span class="pill">${esc(m.status || 'active')}</span></td></tr>`).join('') || '<tr><td colspan="4">No team members.</td></tr>';
+        const options = (data.directory || []).map(d => `<option value="${esc(d.userId || d.id)}">${esc((d.displayName || d.name || 'Professional') + ' — ' + (d.profession || ''))}</option>`).join('');
+        const pending = (data.pending || []).map(i => `<tr><td>${esc(i.projectName || i.projectId || '—')}</td><td>${esc(i.roleLabel || i.discipline || '—')}</td><td><button class="btn" type="button" data-team-accept="${esc(i.id)}">Accept</button></td></tr>`).join('');
+bodyHtml = `<section class="panel"><h2>Project team</h2><table class="table" data-team-list><thead><tr><th>Role</th><th>Member</th><th>Verification</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></section>
+          ${pending ? `<section class="panel" data-team-pending><h2>Invitations for you</h2><table class="table"><thead><tr><th>Project</th><th>Role</th><th></th></tr></thead><tbody>${pending}</tbody></table></section>` : ''}
+          <section class="panel"><h2>Invite to the project team</h2>
+            <form data-team-invite>
+              <label>Verified professional <select name="candidateId"><option value="">— none —</option>${options}</select></label>
+              <label>Or a client or supplier by email <input type="email" name="candidateEmail" maxlength="254" autocomplete="off"></label>
+              <p>Clients and suppliers are not a registered profession, so they join without a professional registration. Registered professions must come from the verified directory.</p>
+              <label>Discipline <input name="discipline" required maxlength="80"></label>
+              <label>Role label <input name="roleLabel" maxlength="120"></label>
+              <button class="btn" type="submit">Send invitation</button>
+            </form></section>`;
       } else if (def.kind === 'directory') {
         const rows = (data.directory || []).map(d => `<tr><td>${esc(d.displayName || d.name || '—')}</td><td>${esc(d.profession || '—')}</td><td>${esc((d.serviceAreas || []).join(', ') || '—')}</td><td>${esc(d.verificationGrade || d.grade || 'unverified')}</td></tr>`).join('') || '<tr><td colspan="4">No directory results.</td></tr>';
         bodyHtml = `<section class="panel"><h2>Verified professionals</h2><table class="table"><thead><tr><th>Name</th><th>Profession</th><th>Service areas</th><th>Grade</th></tr></thead><tbody>${rows}</tbody></table></section>`;
@@ -85,6 +104,26 @@
         <div class="rfi-hero"><div><h1>${esc(def.title)}</h1><p>Project: <strong>${esc(project)}</strong></p></div></div>
         <p class="pill" data-gov-status role="status">Internal records only.</p>
         ${bodyHtml}</div>`;
+      if(def.kind==='team'){
+        const renderToken=generation, reasons={candidate_not_found:'No active, email-verified Architex account uses that email.',candidate_verification_required:'That person is a registered profession and needs a reviewed professional registration first.',team_member_already_present:'That person is already on the team for this discipline.'};
+        const form=main.querySelector('[data-team-invite]');
+        if(form){ if(context.getState().readOnly)Array.from(form.elements).forEach(f=>f.disabled=true);
+          form.onsubmit=async event=>{event.preventDefault();if(!form.reportValidity()||form.dataset.saving==='true')return;
+            const f=form.elements,candidateId=f.candidateId.value,candidateEmail=f.candidateEmail.value.trim();
+            if(!candidateId&&!candidateEmail){notice('Choose a verified professional or enter a client or supplier email.');return;}
+            if(candidateId&&candidateEmail){notice('Choose a professional or enter an email, not both.');return;}
+            form.dataset.saving='true';
+            try{await adapter.invite({candidateId,candidateEmail,discipline:f.discipline.value.trim(),roleLabel:f.roleLabel.value.trim()});if(disposed||renderToken!==generation)return;if(await refresh(def))notice('Invitation sent and read back from the project team.');}
+            catch(error){notice((reasons[error.code||error.reason]||error.message)+' No invitation recorded.');}
+            finally{delete form.dataset.saving;}
+          };
+        }
+        main.querySelectorAll('[data-team-accept]').forEach(button=>button.addEventListener('click',async()=>{
+          button.disabled=true;
+          try{await adapter.acceptInvitation(button.dataset.teamAccept);if(await refresh(def))notice('Invitation accepted and read back. Switch to that project from the project selector.');}
+          catch(error){button.disabled=false;notice(error.message+' Not accepted.');}
+        }));
+      }
       if(def.kind==='admin'){
         const renderToken=generation;
         main.querySelectorAll('[data-review-select]').forEach(button=>button.addEventListener('click',()=>{

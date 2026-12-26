@@ -179,7 +179,7 @@ final class RoleToolMatrix
         $ids = self::ROLES[$role]['toolbox'];
         if ($role === 'platform_admin' && !$platformAdmin) $ids = [];
         if (!$platformAdmin) $ids = array_diff($ids, self::PLATFORM_TOOLS);
-        else $ids = array_merge($ids, self::PLATFORM_TOOLS); // an active platform_admin grant adds the platform tools to any profile
+        else $ids = array_merge($ids, self::ROLES['platform_admin']['toolbox']); // an active platform_admin grant adds the whole platform_admin toolbox (platform tools, admin governance, audit trail viewer) to any profile
         return array_values(array_unique($ids));
     }
 

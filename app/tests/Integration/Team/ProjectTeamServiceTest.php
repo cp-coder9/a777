@@ -96,6 +96,34 @@ final class ProjectTeamServiceTest extends MariaDbTestCase
     }
 
     /** @return array{string,string} */
+    public function testClientAndSupplierJoinWithoutRegistrationButOtherRolesStillNeedIt(): void
+    {
+        [$organisationId,$ownerId,$projectId]=$this->seedProjectTenant('team-gamma');
+        $service=new ProjectTeamService($this->pdo);
+        foreach(['client'=>'Client','supplier'=>'Supplier'] as $role=>$label){
+            [$candidateOrganisation,$candidateId]=$this->seedUserTenant('team-'.$role);
+            $this->seedSignupRole($candidateOrganisation,$candidateId,$role);
+            $invitation=$service->invite($organisationId,$projectId,$ownerId,$candidateId,$role,$label);
+            self::assertSame('not_required',$invitation['verificationGrade'],"$role joins without a registration");
+            $accepted=$service->accept($candidateId,$invitation['id']);
+            self::assertSame('active',$accepted['status']);
+            self::assertSame('not_required',$accepted['verificationGrade']);
+        }
+        foreach(['architect','contractor','quantity_surveyor'] as $role){
+            [$candidateOrganisation,$candidateId]=$this->seedUserTenant('team-unreg-'.$role);
+            $this->seedSignupRole($candidateOrganisation,$candidateId,$role);
+            try{$service->invite($organisationId,$projectId,$ownerId,$candidateId,$role,ucfirst($role));self::fail("$role without a registration must be blocked.");}
+            catch(TeamException $exception){self::assertSame('candidate_verification_required',$exception->reason);}
+        }
+        $audit=$this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE action IN ('project_team.invited','project_team.accepted')")->fetchColumn();
+        self::assertSame(4,(int)$audit);
+    }
+
+    private function seedSignupRole(string $organisationId,string $userId,string $role):void
+    {
+        $this->pdo->prepare("INSERT INTO registration_profiles(id,user_id,organisation_id,full_name,role_key,profile) VALUES(UNHEX(:id),UNHEX(:u),UNHEX(:o),:n,:r,'{}')")->execute(['id'=>Identifier::generate(),'u'=>$userId,'o'=>$organisationId,'n'=>ucfirst($role).' Person','r'=>$role]);
+    }
+
     private function seedUserTenant(string $slug):array
     {
         $organisationId=Identifier::generate();$userId=Identifier::generate();

@@ -943,9 +943,10 @@ Native IFC geometry interpretation is unavailable.</textarea></label></div><div 
       <div class="notice team-boundary"><b>Access boundary:</b> a project invitation grants only the recorded project assignment after acceptance. It never grants organisation administration or changes the professional’s own practice membership.</div>
       <section class="team-layout">
         <form id="projectTeamInviteForm" class="panel panel-pad team-card">
-          <div class="trust-card-head"><div><h2>Invite a verified professional</h2><p>${escapeHtml(activeProject?.name||'Select a project')} · eligible directory records only</p></div><span class="status">Audited</span></div>
+          <div class="trust-card-head"><div><h2>Invite to the project team</h2><p>${escapeHtml(activeProject?.name||'Select a project')} · eligible directory records only</p></div><span class="status">Audited</span></div>
           <div class="scaffold-grid">
-            <label class="trust-wide">Professional<select class="form-select" name="candidateId" required><option value="">Loading verified directory…</option></select></label>
+            <label class="trust-wide">Professional<select class="form-select" name="candidateId"><option value="">Loading verified directory…</option></select></label>
+            <label class="trust-wide">Or a client or supplier by email<input class="form-input" type="email" name="candidateEmail" maxlength="254" autocomplete="off" aria-describedby="projectTeamEmailHelp"><small id="projectTeamEmailHelp">Clients and suppliers are not a registered profession, so they join without a professional registration. Use the email they signed up with.</small></label>
             <label>Discipline<input class="form-input" name="discipline" required maxlength="80" placeholder="e.g. structure"></label>
             <label>Project role<input class="form-input" name="roleLabel" required maxlength="120" placeholder="e.g. Structural engineer"></label>
           </div>
@@ -979,8 +980,12 @@ Native IFC geometry interpretation is unavailable.</textarea></label></div><div 
 
   async function submitProjectTeamInvitation(event) {
     event.preventDefault();const form=event.currentTarget,values=new FormData(form),message=document.getElementById('projectTeamInviteMessage'),projectId=window.__ARCHITEX_SHELL_STATE__?.selectedProjectId;message.textContent='Sending…';
-    try{await api.post(`/projects/${encodeURIComponent(projectId)}/team`,{candidateId:values.get('candidateId'),discipline:values.get('discipline'),roleLabel:values.get('roleLabel')});message.textContent='Invitation sent and audited.';form.reset();await hydrateTeamWorkspace();}
-    catch(error){message.textContent=error.message;}
+    const candidateId=String(values.get('candidateId')||''),candidateEmail=String(values.get('candidateEmail')||'').trim();
+    if(!candidateId&&!candidateEmail){message.textContent='Choose a verified professional or enter a client or supplier email.';return;}
+    if(candidateId&&candidateEmail){message.textContent='Choose a professional or enter an email, not both.';return;}
+    const reasons={candidate_not_found:'No active, email-verified Architex account uses that email.',candidate_verification_required:'This person is a registered profession and needs a reviewed professional registration first.',team_member_already_present:'This person is already on the team for that discipline.'};
+    try{await api.post(`/projects/${encodeURIComponent(projectId)}/team`,candidateId?{candidateId,discipline:values.get('discipline'),roleLabel:values.get('roleLabel')}:{candidateEmail,discipline:values.get('discipline'),roleLabel:values.get('roleLabel')});message.textContent='Invitation sent and audited.';form.reset();await hydrateTeamWorkspace();}
+    catch(error){message.textContent=reasons[error.code||error.reason]||error.message;}
   }
 
   function renderProjectTeam(team) {

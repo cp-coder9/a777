@@ -39,6 +39,26 @@ final class ProjectTeamHttpTest extends MariaDbTestCase
         self::assertSame('project_team_guest_cannot_create_projects',$create->json()['error']['code']);
     }
 
+    public function testOwnerInvitesClientByEmailWithoutRegistrationAndUnknownEmailIsNotFound():void
+    {
+        [$organisationId,$ownerId,$projectId]=$this->seedProject();
+        $clientOrg=Identifier::generate();$clientId=Identifier::generate();
+        $this->pdo->prepare("INSERT INTO users(id,email,password_hash,status,email_verified_at) VALUES(UNHEX(:id),'team-client@example.test','hash','active',UTC_TIMESTAMP(6))")->execute(['id'=>$clientId]);
+        $this->pdo->prepare("INSERT INTO organisations(id,name,slug,status) VALUES(UNHEX(:id),'Client household','team-http-client','active')")->execute(['id'=>$clientOrg]);
+        $this->pdo->prepare("INSERT INTO organisation_memberships(id,organisation_id,user_id,role,status) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:u),'owner','active')")->execute(['id'=>Identifier::generate(),'o'=>$clientOrg,'u'=>$clientId]);
+        $this->pdo->prepare("INSERT INTO registration_profiles(id,user_id,organisation_id,full_name,role_key,profile) VALUES(UNHEX(:id),UNHEX(:u),UNHEX(:o),'Client Person','client','{}')")->execute(['id'=>Identifier::generate(),'u'=>$clientId,'o'=>$clientOrg]);
+        $notifier=new class implements RegistrationNotifier,PasswordResetNotifier{public function isAvailable():bool{return false;}public function send(string $email,string $token,string $expiresAt):void{}};
+        $kernel=(new AuthenticationKernelFactory($this->pdo,$notifier,$notifier))->create();
+        $owner=(new SessionService($this->pdo))->rotate($ownerId);
+        $headers=['Cookie'=>'architex_session='.$owner->token,'X-Organisation-Id'=>$organisationId,'X-CSRF-Token'=>$owner->csrfToken,'Content-Type'=>'application/json'];
+        $invite=$kernel->handle(Request::json('POST','/api/v1/projects/'.$projectId.'/team',$headers,'{"candidateEmail":"Team-Client@example.test","discipline":"client","roleLabel":"Client"}'));
+        self::assertSame(201,$invite->status(),json_encode($invite->json(),JSON_THROW_ON_ERROR));
+        self::assertSame('not_required',$invite->json()['data']['verificationGrade']);
+        self::assertSame($clientId,$invite->json()['data']['userId']);
+        $unknown=$kernel->handle(Request::json('POST','/api/v1/projects/'.$projectId.'/team',$headers,'{"candidateEmail":"nobody@example.test","discipline":"client","roleLabel":"Client"}'));
+        self::assertSame(404,$unknown->status());self::assertSame('candidate_not_found',$unknown->json()['error']['code']);
+    }
+
     /** @return array{string,string,string} */
     private function seedProject():array
     {
