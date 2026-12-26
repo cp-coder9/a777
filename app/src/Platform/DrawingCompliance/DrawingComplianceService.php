@@ -80,6 +80,13 @@ final readonly class DrawingComplianceService
         return$this->review($organisationId,$userId,$id);
     }
 
+    /** @return list<array<string,mixed>> */
+    public function reviews(string$organisationId,string$userId):array
+    {
+        $this->assertMember($organisationId,$userId);$statement=$this->requiredPdo()->prepare("SELECT LOWER(HEX(id)) id,mode,title,drawing_revision,overall_status,professional_review_status,snapshot_sha256,source_version,DATE_FORMAT(created_at,'%Y-%m-%dT%H:%i:%s.%fZ') created_at FROM drawing_compliance_reviews WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u) ORDER BY created_at DESC LIMIT 50");$statement->execute(['o'=>$organisationId,'u'=>$userId]);
+        return array_map(static fn(array$row):array=>['id'=>$row['id'],'mode'=>$row['mode'],'title'=>$row['title'],'drawingRevision'=>$row['drawing_revision'],'overallStatus'=>$row['overall_status'],'professionalReviewStatus'=>$row['professional_review_status'],'snapshotSha256'=>$row['snapshot_sha256'],'sourceVersion'=>$row['source_version'],'createdAt'=>$row['created_at']],$statement->fetchAll(PDO::FETCH_ASSOC));
+    }
+
     /** @return array<string,mixed> */
     public function review(string$organisationId,string$userId,string$id):array
     {

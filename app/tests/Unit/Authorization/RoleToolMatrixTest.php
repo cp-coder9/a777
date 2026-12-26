@@ -62,4 +62,36 @@ final class RoleToolMatrixTest extends TestCase
         self::assertFalse($catalogue['iconography_registry']['access']['read']);
         self::assertTrue($catalogue['team_workspace']['access']['read']);
     }
+
+    /** Tools that open inside a native workspace must have that workspace assigned, or the tile opens nothing. */
+    public function testEveryNativeToolHasItsWorkspace(): void
+    {
+        $native = [
+            'professional_fee_calculator' => 'fee_proposal',
+            'fenestration_xa_calculator' => 'xa',
+            'r_value_thermal_calculator' => 'xa',
+            'drawing_compliance_precheck' => 'xa',
+            'sans_forms_checklist_builder' => 'xa',
+            'sa_council_drawing_compliance_navigator' => 'drawing_compliance_navigator',
+        ];
+        foreach (RoleToolMatrix::roles() as $role) {
+            $workspaces = RoleToolMatrix::workspaces($role, true);
+            foreach (RoleToolMatrix::toolbox($role, true) as $tool) {
+                if (isset($native[$tool])) {
+                    self::assertContains($native[$tool], $workspaces, "$role has $tool but not its workspace");
+                }
+            }
+        }
+    }
+
+    public function testPlatformGrantAddsPlatformToolsToAnyProfile(): void
+    {
+        foreach (RoleToolMatrix::PLATFORM_TOOLS as $tool) {
+            self::assertContains($tool, RoleToolMatrix::toolbox('client', true));
+            self::assertNotContains($tool, RoleToolMatrix::toolbox('client', false));
+            self::assertNotContains($tool, RoleToolMatrix::toolbox('platform_admin', false));
+        }
+        self::assertContains('iconography_registry', RoleToolMatrix::workspaces('architect', true));
+        self::assertNotContains('iconography_registry', RoleToolMatrix::workspaces('architect', false));
+    }
 }

@@ -26,6 +26,11 @@ final class DrawingCompliancePersistenceTest extends MariaDbTestCase
         self::assertSame('illustrative_poc_until_verified', $saved['sourceStatus']);
         self::assertSame('fail', $saved['review']['boundaryWall']['status']);
         self::assertSame($saved, $service->review($organisation, $owner, $saved['id']));
+        $listed = $service->reviews($organisation, $owner);
+        self::assertCount(1, $listed);
+        self::assertSame($saved['id'], $listed[0]['id']);
+        self::assertSame($saved['snapshotSha256'] ?? $listed[0]['snapshotSha256'], $listed[0]['snapshotSha256']);
+        self::assertSame([], $service->reviews($otherOrganisation, $otherOwner));
         $this->expectException(DrawingComplianceException::class);
         $this->expectExceptionMessage('drawing_compliance_review_not_found');
         $service->review($otherOrganisation, $otherOwner, $saved['id']);

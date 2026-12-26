@@ -15,6 +15,7 @@ final readonly class DrawingComplianceRoutes
         $router->get('/api/v1/drawing-compliance/sources',fn(Request$r):Response=>$this->read->process($r,$this->controller->sources(...)));
         $router->post('/api/v1/drawing-compliance/checklist',fn(Request$r):Response=>$this->read->process($r,$this->controller->checklist(...)));
         $router->post('/api/v1/drawing-compliance/reviews',fn(Request$r):Response=>$this->write->process($r,$this->controller->save(...)));
+        $router->get('/api/v1/drawing-compliance/reviews',fn(Request$r):Response=>$this->read->process($r,$this->controller->reviews(...)));
         $router->get('/api/v1/drawing-compliance/reviews/{reviewId}',fn(Request$r):Response=>$this->read->process($r,$this->controller->review(...)));
         $router->get('/api/v1/drawing-compliance/reviews/{reviewId}/export',fn(Request$r):Response=>$this->read->process($r,$this->controller->export(...)));
     }

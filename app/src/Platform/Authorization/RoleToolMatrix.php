@@ -54,7 +54,7 @@ final class RoleToolMatrix
             'workflow'=>['Accept appointment','Run compliance checks','Coordinate specifications','Respond to RFIs'],
             'counterparts'=>['architect'=>'Coordinates design packages with you','engineer'=>'Shares calculations','contractor'=>'Raises RFIs to you']],
         'engineer' => ['label'=>'Consulting Engineer','focus'=>'Calculations, inspection and test plans, site instructions and NCRs.',
-            'workspaces'=>['practice','engineering_calc','itp','safety','site_instructions','ncr_manager','xa','specforge','forms','issues_rfis','compliance_hub','fee_proposal','bim_ifc'],
+            'workspaces'=>['practice','engineering_calc','itp','safety','site_instructions','ncr_manager','xa','specforge','forms','issues_rfis','compliance_hub','fee_proposal','bim_ifc','drawing_compliance_navigator'],
             'toolbox'=>['professional_fee_calculator','fenestration_xa_calculator','r_value_thermal_calculator','sans_forms_checklist_builder','drawing_compliance_precheck','sa_council_drawing_compliance_navigator','beam_quick_check','rational_runoff_calculator','voltage_drop_calculator','concrete_quantity_calculator','masonry_quantity_calculator','finishes_quantity_calculator','drawing_register','technical_brief','doc_control_issue','cpd_standalone','rfi_generator','rfi_response','freelancer_resource_centre'],
             'kpis'=>['projects','rfis','inbox','toolRuns'],
             'workflow'=>['Run design calculations','Set inspection and test plans','Inspect and raise NCRs','Answer RFIs and issue site instructions'],
@@ -66,7 +66,7 @@ final class RoleToolMatrix
             'workflow'=>['Take off quantities and build the BOQ','Run tenders and RFQs','Value work done','Certify payments','Manage variations and disputes'],
             'counterparts'=>['architect'=>'Supplies drawings for take-off','contractor'=>'Submits payment claims you value','supplier'=>'Quotes against your RFQs','client'=>'Approves your payment certificates']],
         'town_planner' => ['label'=>'Town Planner','focus'=>'Zoning, land-use applications, environmental and municipal tracking.',
-            'workspaces'=>['practice','planning','municipal','municipal_tracker','council_navigator','compliance_hub','environmental_heritage','eia_workspace','forms','fee_proposal'],
+            'workspaces'=>['practice','planning','municipal','municipal_tracker','council_navigator','compliance_hub','environmental_heritage','eia_workspace','forms','fee_proposal','drawing_compliance_navigator'],
             'toolbox'=>['professional_fee_calculator','refuse_area_calculator','sa_council_drawing_compliance_navigator','rational_runoff_calculator','cpd_standalone'],
             'kpis'=>['projects','inbox','toolRuns','invitations'],
             'workflow'=>['Check zoning and title conditions','Prepare land-use application','Run environmental and heritage screening','Track the municipal decision'],
@@ -84,13 +84,13 @@ final class RoleToolMatrix
             'workflow'=>['Run fenestration and R-value checks','Complete XA forms','Sign off energy compliance'],
             'counterparts'=>['architect'=>'Sends glazing and wall build-ups','engineer'=>'Coordinates services loads']],
         'fire_engineer' => ['label'=>'Fire Engineer','focus'=>'Rational fire design, compliance and inspections.',
-            'workspaces'=>['practice','engineering_calc','compliance_hub','municipal','forms','itp','issues_rfis','fee_proposal'],
+            'workspaces'=>['practice','engineering_calc','compliance_hub','municipal','forms','itp','issues_rfis','fee_proposal','xa'],
             'toolbox'=>['professional_fee_calculator','sans_forms_checklist_builder','drawing_compliance_precheck','cpd_standalone','rfi_response'],
             'kpis'=>['projects','rfis','inbox','toolRuns'],
             'workflow'=>['Prepare rational fire design','Check drawings for SANS 10400-T','Inspect installations','Answer RFIs'],
             'counterparts'=>['architect'=>'Incorporates your fire layout','engineer'=>'Coordinates structure and services','contractor'=>'Installs to your design']],
         'cpm' => ['label'=>'Construction Project Manager','focus'=>'Programme, contract administration and site control.',
-            'workspaces'=>['practice','contract_admin','approvals_queue','issues_rfis','ncr_manager','safety','itp','site_instructions','snag_manager','bom','engineering_calc','valuations','dispute_resolution','contractor_compliance'],
+            'workspaces'=>['practice','contract_admin','approvals_queue','issues_rfis','ncr_manager','safety','itp','site_instructions','snag_manager','bom','engineering_calc','valuations','dispute_resolution','contractor_compliance','fee_proposal'],
             'toolbox'=>['professional_fee_calculator','beam_quick_check','concrete_quantity_calculator','masonry_quantity_calculator','finishes_quantity_calculator','labour_productivity_calculator','site_diary_entry','drawing_register','doc_control_issue','cpd_standalone','progress_viewer','rfi_generator','snag_creator'],
             'kpis'=>['projects','rfis','approvals','inbox'],
             'workflow'=>['Set programme and contract','Chair site meetings','Track RFIs and NCRs','Recommend valuations','Run practical completion'],
@@ -126,7 +126,7 @@ final class RoleToolMatrix
             'workflow'=>['Approve safety files','Issue work permits','Inspect plant','Raise safety NCRs'],
             'counterparts'=>['contractor'=>'Submits safety files','site_manager'=>'Runs the site you audit','subcontractor'=>'Works under your permits']],
         'freelancer' => ['label'=>'Freelancer','focus'=>'Deliverables, timesheets and CAD checks.',
-            'workspaces'=>['practice','forms','remote_desktop','specforge','drawing_compliance_navigator'],
+            'workspaces'=>['practice','forms','remote_desktop','specforge','drawing_compliance_navigator','xa'],
             'toolbox'=>['drawing_compliance_precheck','sa_council_drawing_compliance_navigator','drawing_register','payment_claim_builder','cad_upload_check','freelancer_timesheet','deliverable_submission','freelancer_resource_centre'],
             'kpis'=>['projects','payments','inbox','toolRuns'],
             'workflow'=>['Check CAD files','Log time','Submit deliverables','Claim payment'],
@@ -168,6 +168,7 @@ final class RoleToolMatrix
         if (!self::known($role)) return [];
         $ids = array_merge(self::SHARED_WORKSPACES, self::ROLES[$role]['workspaces']);
         if (!$platformAdmin) $ids = array_diff($ids, self::PLATFORM_WORKSPACES);
+        else $ids = array_merge($ids, self::PLATFORM_WORKSPACES, self::ROLES['platform_admin']['workspaces']);
         return array_values(array_unique($ids));
     }
 
@@ -178,6 +179,7 @@ final class RoleToolMatrix
         $ids = self::ROLES[$role]['toolbox'];
         if ($role === 'platform_admin' && !$platformAdmin) $ids = [];
         if (!$platformAdmin) $ids = array_diff($ids, self::PLATFORM_TOOLS);
+        else $ids = array_merge($ids, self::PLATFORM_TOOLS); // an active platform_admin grant adds the platform tools to any profile
         return array_values(array_unique($ids));
     }
 
