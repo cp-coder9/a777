@@ -32,18 +32,28 @@
       return { ...current, projects, selected: projects.find(p => p.id === current.selectedProjectId) };
     };
     const scopeKey = current => JSON.stringify([current.session?.userId, current.organisationId, current.session?.memberships, current.ready, current.mode, current.selectedProjectId]);
+    // Options owned by the projects module ("New project…", "Edit current project…").
+    const isAction = option => typeof option?.value === 'string' && option.value.startsWith('__v1_');
     function bindSelect(select, current) {
       const entries = current.projects.length ? current.projects.map(p => [p.id, p.name]) : [['', current.ready ? 'No authorised projects' : 'Projects not loaded']];
-      if (JSON.stringify([...select.options].map(o => [o.value, o.textContent])) !== JSON.stringify(entries)) {
-        select.replaceChildren(...entries.map(([id, name]) => { const option = document.createElement('option'); option.value = id; option.textContent = name; return option; }));
+      const options = [...(select.options || [])];
+      if (JSON.stringify(options.filter(o => !isAction(o)).map(o => [o.value, o.textContent])) !== JSON.stringify(entries)) {
+        const actions = options.filter(isAction);
+        select.replaceChildren(...entries.map(([id, name]) => { const option = document.createElement('option'); option.value = id; option.textContent = name; return option; }), ...actions);
       }
       select.value = current.selected?.id || '';
-      select.disabled = !current.projects.length;
+      // An account with no projects must still reach "New project…".
+      select.disabled = !current.ready;
       if (handlers.has(select)) return;
       const previous = select.onchange;
-      const handler = async () => {
+      const handler = async event => {
         const start = snapshot(), token = ++selectionGeneration, id = select.value;
-        if (disposed || !start.projects.some(p => p.id === id)) return;
+        if (disposed) return;
+        if (!start.projects.some(p => p.id === id)) {
+          // Not a project: hand New/Edit entries to the handler installed before ours.
+          if (typeof previous === 'function' && id.startsWith('__v1_')) return previous.call(select, event);
+          return;
+        }
         try { await context.selectProject(id); }
         catch {
           if (!disposed && token === selectionGeneration && scopeKey(snapshot()) === scopeKey(start) && select.isConnected) {

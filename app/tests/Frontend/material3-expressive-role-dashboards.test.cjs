@@ -135,3 +135,19 @@ test('dashboard lifecycle preserves native bodies, focus and single selection ha
  });
  assert.deepEqual(result,{focus:true,filtered:true,once:true,revoked:true,unready:true,single:true,selected:1,stale:true,nativeProject:true,nativeTool:true,disposed:true,unsubscribed:1,writes:0,toasts:0});assert.deepEqual(errors,[]);
 });
+test('empty project list keeps the selector enabled and hands New project to the projects module',async()=>{
+ const current={ready:true,organisationId:'o',selectedProjectId:null,mode:'standalone',session:{userId:'u',memberships:[{organisationId:'o',role:'owner'}]},projects:[]};
+ const mk=(value,text)=>({value,textContent:text});
+ const select={options:[],isConnected:true,disabled:true,value:'',replaceChildren(...options){this.options=options;}};
+ let opened=0;select.onchange=function(){if(this.value==='__v1_new_project__')opened++;};
+ select.options=[mk('','No authorised projects'),mk('__v1_edit_project__','Edit current project…'),mk('__v1_new_project__','New project…')];
+ const document={querySelector:()=>null,querySelectorAll:s=>s==='.project-select'?[select]:[],createElement:()=>({})};
+ const window={showToast:()=>{}};
+ vm.runInNewContext(fs.readFileSync(path.join(root,'app/public/assets/v1-clone/js/modules/shell-data.js'),'utf8'),{window,document,state:{tool:'native'}});
+ const shell=window.V1CloneShellData.install({context:{getState:()=>current,subscribe:()=>()=>{},selectProject:()=>{throw Error('no project to select');}}});
+ shell.reconcile();
+ assert.equal(select.disabled,false);
+ assert.deepEqual(select.options.map(o=>o.value),['','__v1_edit_project__','__v1_new_project__']);
+ select.value='__v1_new_project__';await select.onchange({});
+ assert.equal(opened,1);shell.dispose();
+});

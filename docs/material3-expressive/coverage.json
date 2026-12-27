@@ -160,7 +160,7 @@
     },
     {
       "path": "app/public/assets/v1-clone/js/modules/shell-data.js",
-      "sha256": "a61b3413bc657eeda3f7314e8d1edf5d8ee3ef9c395bf3e1b9458f940fb6af9f"
+      "sha256": "e7bf2ac3a3665820f37cc7f342aa6b89ad705ab5a67e64458145ef69391016d6"
     },
     {
       "path": "app/public/assets/v1-clone/js/modules/site-field.js",
@@ -524,7 +524,7 @@
     },
     {
       "path": "app/public/assets/js/shell.js",
-      "sha256": "44b3b6f113ecb1739a1d0c7508f56234299846d249cc768eb566a08e8e8d47eb"
+      "sha256": "401f330b4e7d40f9ff8fe08e21498d335a6c54453976670f505c7cfb922ab3b0"
     },
     {
       "path": "app/public/assets/v1-clone/js/reference-002.js",
