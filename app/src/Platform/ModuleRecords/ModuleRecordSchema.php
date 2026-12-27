@@ -67,6 +67,53 @@ final class ModuleRecordSchema
             'decisionStatuses' => [],
             'payloadFields' => ['scaffoldId', 'attachmentRef'],
         ],
+        // Round 8: operational registers written by toolbox tools. Each one is a real register
+        // with its own list screen (Registers), audit trail and status lifecycle.
+        'plant_register' => [
+            'recordType' => 'plant_item', 'statuses' => ['on_site', 'service_due', 'off_hired'], 'initial' => 'on_site',
+            'required' => ['title', 'reference'], 'decisionStatuses' => [],
+            'payloadFields' => ['assetReference', 'description', 'hireRateCents', 'serviceDue', 'utilisationPercent', 'dailyCostCents'],
+        ],
+        'workforce_timesheets' => [
+            'recordType' => 'workforce_timesheet', 'statuses' => ['submitted', 'approved', 'rejected'], 'initial' => 'submitted',
+            'required' => ['title', 'reference'], 'decisionStatuses' => ['approved', 'rejected'],
+            'payloadFields' => ['employee', 'periodStart', 'periodEnd', 'regularHours', 'overtimeHours', 'hourlyRateCents', 'grossCents'],
+        ],
+        'freelancer_resources' => [
+            'recordType' => 'freelancer_checklist', 'statuses' => ['published', 'withdrawn'], 'initial' => 'published',
+            'required' => ['title'], 'decisionStatuses' => [],
+            'payloadFields' => ['items', 'notes'],
+        ],
+        'cpd_activity_log' => [
+            'recordType' => 'cpd_activity', 'statuses' => ['logged', 'evidenced'], 'initial' => 'logged',
+            'required' => ['title'], 'decisionStatuses' => [],
+            'payloadFields' => ['provider', 'completedOn', 'hours', 'reflection', 'professionalRole', 'cycleYear'],
+        ],
+        'governance_reviews' => [
+            'recordType' => 'governance_review', 'statuses' => ['open', 'closed'], 'initial' => 'open',
+            'required' => ['title', 'detail'], 'decisionStatuses' => ['closed'],
+            'payloadFields' => ['scope', 'findings', 'reviewedOn', 'pendingVerifications', 'openAiGates', 'auditEvents30d', 'members'],
+        ],
+        'payment_rate_configs' => [
+            'recordType' => 'payment_rate_config', 'statuses' => ['proposed', 'approved', 'superseded'], 'initial' => 'proposed',
+            'required' => ['title', 'detail'], 'decisionStatuses' => ['approved'],
+            'payloadFields' => ['platformFeePercent', 'escrowFeePercent', 'effectiveDate', 'reason'],
+        ],
+        'tender_bids' => [
+            'recordType' => 'tender_bid', 'statuses' => ['draft', 'submitted', 'withdrawn'], 'initial' => 'draft',
+            'required' => ['title', 'reference'], 'decisionStatuses' => [],
+            'payloadFields' => ['tenderReference', 'client', 'baseCostCents', 'overheadPercent', 'profitPercent', 'bidCents', 'qualifications', 'packageId'],
+        ],
+        'cost_estimates' => [
+            'recordType' => 'soft_cost_estimate', 'statuses' => ['estimated', 'accepted'], 'initial' => 'estimated',
+            'required' => ['title'], 'decisionStatuses' => ['accepted'],
+            'payloadFields' => ['constructionValueCents', 'professionalPercent', 'professionalCents', 'municipalCents', 'contingencyPercent', 'contingencyCents', 'totalSoftCents'],
+        ],
+        'proposal_comparisons' => [
+            'recordType' => 'proposal_comparison', 'statuses' => ['compared', 'decided'], 'initial' => 'compared',
+            'required' => ['title', 'detail'], 'decisionStatuses' => ['decided'],
+            'payloadFields' => ['proposalAName', 'proposalAFeeCents', 'proposalAScope', 'proposalBName', 'proposalBFeeCents', 'proposalBScope', 'differenceCents', 'lowerFee', 'linkedProposalIds'],
+        ],
     ];
 
     /** @return list<string> */

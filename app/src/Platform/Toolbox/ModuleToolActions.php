@@ -24,7 +24,7 @@ use PDO;
  */
 final readonly class ModuleToolActions
 {
-    public const WIRED = ['rfi_generator','rfi_response','snag_creator','user_verification_console','audit_trail_viewer','payment_claim_builder','drawing_register','brief_wizard','technical_brief','warranty_upload','shop_drawing_submission','doc_control_issue','payment_dashboard','progress_viewer','cad_upload_check','snag_evidence_upload','fee_tariff_editor'];
+    public const WIRED = ['plant_register','workforce_timesheet','tender_bid_bench','soft_cost_estimator','proposal_comparison','cpd_standalone','freelancer_resource_centre','admin_governance','payment_rate_config','rfi_generator','rfi_response','snag_creator','user_verification_console','audit_trail_viewer','payment_claim_builder','drawing_register','brief_wizard','technical_brief','warranty_upload','shop_drawing_submission','doc_control_issue','payment_dashboard','progress_viewer','cad_upload_check','snag_evidence_upload','fee_tariff_editor'];
     public const RFI_DISCIPLINES = ['architectural','structural','civil','electrical','mechanical','quantity_surveying'];
     public const SNAG_PRIORITIES = ['low','medium','high','critical'];
     public const VERIFICATION_KINDS = ['professional_registration','company_document','insurance_compliance','contractor_supplier_compliance'];
@@ -66,12 +66,21 @@ final readonly class ModuleToolActions
                 'cad_upload_check'=>$this->checkCad($organisationId,$this->projectId($context),$in),
                 'snag_evidence_upload'=>$this->snagEvidence($organisationId,$userId,$role,$this->projectId($context),$in),
                 'fee_tariff_editor'=>$this->feeTariff($organisationId,$userId,$role,$in),
+                'plant_register'=>$this->plantItem($organisationId,$userId,$role,$this->projectId($context),$in),
+                'workforce_timesheet'=>$this->workforceTimesheet($organisationId,$userId,$role,$this->projectId($context),$in),
+                'tender_bid_bench'=>$this->tenderBid($organisationId,$userId,$role,$this->projectId($context),$in),
+                'soft_cost_estimator'=>$this->softCost($organisationId,$userId,$role,$this->projectId($context),$in),
+                'proposal_comparison'=>$this->compareProposals($organisationId,$userId,$role,$this->projectId($context),$in),
+                'cpd_standalone'=>$this->cpdActivity($organisationId,$userId,$role,$context,$in),
+                'freelancer_resource_centre'=>$this->freelancerChecklist($organisationId,$userId,$role,$in),
+                'admin_governance'=>$this->governanceReview($organisationId,$userId,$role,$in),
+                'payment_rate_config'=>$this->paymentRate($organisationId,$userId,$in),
                 default=>throw new ToolException('unknown_tool'),
             };
         }catch(ToolException $e){throw $e;}
         catch(SiteExecutionException $e){throw new ToolException($e->getMessage());}
         catch(TrustException $e){throw new ToolException($e->getMessage());}
-        catch(\Architex\Platform\Fees\FeeException|\Architex\Platform\Finance\CommercialControlException|\Architex\Platform\Documents\DocumentException|\Architex\Platform\Brief\BriefException $e){throw new ToolException($e->getMessage());}
+        catch(\Architex\Platform\ModuleRecords\ModuleRecordException|\Architex\Platform\Fees\FeeException|\Architex\Platform\Finance\CommercialControlException|\Architex\Platform\Documents\DocumentException|\Architex\Platform\Brief\BriefException $e){throw new ToolException($e->getMessage());}
         [$module,$recordId,$status,$data]=$result;
         if($recordId!==null)(new AuditService($this->pdo))->append($organisationId,$userId,'toolbox.module_action','tool_module_record',$recordId,['toolId'=>$toolId,'module'=>$module,'status'=>$status]);
         else{$a=$context['assignment']??[];$subject=is_array($a)&&is_string($a['projectId']??null)&&$a['projectId']!==''?strtolower($a['projectId']):$organisationId;(new AuditService($this->pdo))->append($organisationId,$userId,'toolbox.module_read','tool_module_read',$subject,['toolId'=>$toolId,'module'=>$module,'status'=>$status]);}
@@ -333,5 +342,104 @@ final readonly class ModuleToolActions
         $def=(new \Architex\Platform\Fees\FeeCalculatorService($this->pdo))->createDefinition($o,$u,$role,['profession'=>$profession,'name'=>mb_substr(trim((string)$in['tariffName']),0,180),'version'=>$version,'formulaType'=>'percentage_of_cost','sourceVersionId'=>(string)$src['id'],'configuration'=>['percentage'=>round($pct/100,6),'vatRate'=>0.15,'complexities'=>['normal'=>1],'categories'=>['standard'=>1],'stages'=>[['id'=>'all','name'=>'All selected professional services','weight'=>1]]]]);
         $src['definitionId']=$def['id']??null;$src['definitionStatus']=$def['status']??'draft';
         return['fees.source_version',(string)($src['id']??''),(string)($src['status']??'unverified'),$src];
+    }
+
+    /** Round 8 registers. @param array<string,mixed> $payload @return array{0:string,1:string,2:string,3:array<string,mixed>} */
+    private function register(string $o,string $u,?string $projectId,string $module,string $title,?string $reference,string $detail,array $payload,?string $dueOn=null): array
+    {
+        $input=\Architex\Platform\ModuleRecords\ModuleRecordInput::fromArray(['moduleKey'=>$module,'projectId'=>$projectId,'title'=>mb_substr(trim($title),0,220),'reference'=>$reference===null?null:mb_substr(trim($reference),0,120),'detail'=>mb_substr($detail,0,4000),'payload'=>$payload,'dueOn'=>$dueOn]);
+        $r=(new \Architex\Platform\ModuleRecords\ModuleRecordService($this->pdo))->create($o,$u,$input);
+        return['registers.'.$module,strtolower((string)$r['id']),(string)$r['status'],$r];
+    }
+    private function assertWrite(string $role): void
+    {
+        if(!(new PermissionService())->allows($role,'projects.write'))throw new ToolException('tool_write_forbidden');
+    }
+    private function pct(mixed $v,float $max): float
+    {
+        if(!is_numeric($v))throw new ToolException('invalid_tool_input');$f=(float)$v;if($f<0||$f>$max)throw new ToolException('invalid_tool_input');return round($f,4);
+    }
+    private function openRegisterDuplicate(string $o,?string $projectId,string $module,string $reference,array $closed): bool
+    {
+        $sql='SELECT 1 FROM module_records WHERE organisation_id=UNHEX(:o) AND module_key=:m AND reference=:r'.($projectId!==null?' AND project_id=UNHEX(:p)':'').($closed!==[]?" AND status NOT IN ('".implode("','",$closed)."')":'').' LIMIT 1';
+        $q=$this->pdo->prepare($sql);$args=['o'=>$o,'m'=>$module,'r'=>$reference];if($projectId!==null)$args['p']=$projectId;$q->execute($args);return $q->fetchColumn()!==false;
+    }
+    private function plantItem(string $o,string $u,string $role,string $projectId,array $in): array
+    {
+        $this->assertWrite($role);$ref=trim((string)$in['assetReference']);
+        if($this->openRegisterDuplicate($o,$projectId,'plant_register',$ref,['off_hired']))throw new ToolException('plant_asset_already_on_site');
+        $rate=$this->cents($in['hireRate']);$util=$this->pct($in['utilisationPercent'],100);
+        return $this->register($o,$u,$projectId,'plant_register',$ref.' '.$in['description'],$ref,'Plant on site: '.$in['description'].'. Service due '.$in['serviceDue'].'.',['assetReference'=>$ref,'description'=>(string)$in['description'],'hireRateCents'=>$rate,'serviceDue'=>(string)$in['serviceDue'],'utilisationPercent'=>$util,'dailyCostCents'=>(int)round($rate*$util/100)],(string)$in['serviceDue']);
+    }
+    private function workforceTimesheet(string $o,string $u,string $role,string $projectId,array $in): array
+    {
+        $this->assertWrite($role);
+        if($in['periodEnd']<$in['periodStart'])throw new ToolException('timesheet_period_invalid');
+        $reg=(float)$in['regularHours'];$ot=(float)$in['overtimeHours'];if($reg+$ot<=0||$reg+$ot>400)throw new ToolException('timesheet_hours_invalid');
+        $emp=trim((string)$in['employee']);
+        $q=$this->pdo->prepare("SELECT 1 FROM module_records WHERE organisation_id=UNHEX(:o) AND project_id=UNHEX(:p) AND module_key='workforce_timesheets' AND status<>'rejected' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.employee'))=:e AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.periodStart'))<=:pe AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.periodEnd'))>=:ps LIMIT 1");
+        $q->execute(['o'=>$o,'p'=>$projectId,'e'=>$emp,'ps'=>$in['periodStart'],'pe'=>$in['periodEnd']]);if($q->fetchColumn()!==false)throw new ToolException('timesheet_period_overlaps');
+        $rate=$this->cents($in['hourlyRate']);$gross=(int)round($rate*$reg+$rate*1.5*$ot);
+        $ref='TS-'.preg_replace('/[^A-Za-z0-9]+/','',mb_substr($emp,0,20)).'-'.str_replace('-','',(string)$in['periodStart']);
+        return $this->register($o,$u,$projectId,'workforce_timesheets','Timesheet '.$emp.' '.$in['periodStart'].' to '.$in['periodEnd'],$ref,$emp.': '.$reg.' regular and '.$ot.' overtime hours (overtime at 1.5x). Gross R '.number_format($gross/100,2,'.','').'.',['employee'=>$emp,'periodStart'=>(string)$in['periodStart'],'periodEnd'=>(string)$in['periodEnd'],'regularHours'=>$reg,'overtimeHours'=>$ot,'hourlyRateCents'=>$rate,'grossCents'=>$gross]);
+    }
+    private function tenderBid(string $o,string $u,string $role,string $projectId,array $in): array
+    {
+        $this->assertWrite($role);$ref=trim((string)$in['tenderReference']);
+        if($this->openRegisterDuplicate($o,$projectId,'tender_bids',$ref,['withdrawn']))throw new ToolException('tender_bid_already_exists');
+        $base=$this->cents($in['baseCost']);$oh=$this->pct($in['overheadPercent'],100);$pr=$this->pct($in['profitPercent'],100);
+        if($base<=0)throw new ToolException('invalid_tool_input');
+        $bid=(int)round($base*(1+$oh/100)*(1+$pr/100));
+        $q=$this->pdo->prepare('SELECT LOWER(HEX(id)) FROM procurement_packages WHERE organisation_id=UNHEX(:o) AND project_id=UNHEX(:p) AND package_number=:n LIMIT 1');$q->execute(['o'=>$o,'p'=>$projectId,'n'=>$ref]);$pkg=$q->fetchColumn();
+        return $this->register($o,$u,$projectId,'tender_bids','Bid '.$ref.' for '.$in['client'],$ref,'Base R '.number_format($base/100,2,'.','').' + '.$oh.'% overhead + '.$pr.'% profit = R '.number_format($bid/100,2,'.','').'.'.($pkg?' Linked to procurement package '.$ref.'.':''),['tenderReference'=>$ref,'client'=>(string)$in['client'],'baseCostCents'=>$base,'overheadPercent'=>$oh,'profitPercent'=>$pr,'bidCents'=>$bid,'qualifications'=>array_values(array_slice((array)$in['qualifications'],0,50)),'packageId'=>is_string($pkg)?$pkg:'']);
+    }
+    private function softCost(string $o,string $u,string $role,string $projectId,array $in): array
+    {
+        $this->assertWrite($role);
+        $cv=$this->cents($in['constructionValue']);if($cv<=0)throw new ToolException('invalid_tool_input');
+        $pp=$this->pct($in['professionalPercent'],50);$cp=$this->pct($in['contingencyPercent'],50);$mun=$this->cents($in['municipalCosts']);
+        $prof=(int)round($cv*$pp/100);$cont=(int)round(($cv+$prof+$mun)*$cp/100);$total=$prof+$mun+$cont;
+        return $this->register($o,$u,$projectId,'cost_estimates','Soft cost estimate R '.number_format($total/100,2,'.',''),null,'Professional fees R '.number_format($prof/100,2,'.','').', municipal R '.number_format($mun/100,2,'.','').', contingency R '.number_format($cont/100,2,'.','').' (contingency on construction + fees + municipal).',['constructionValueCents'=>$cv,'professionalPercent'=>$pp,'professionalCents'=>$prof,'municipalCents'=>$mun,'contingencyPercent'=>$cp,'contingencyCents'=>$cont,'totalSoftCents'=>$total]);
+    }
+    private function compareProposals(string $o,string $u,string $role,string $projectId,array $in): array
+    {
+        $this->assertWrite($role);
+        $a=$this->cents($in['proposalAFee']);$b=$this->cents($in['proposalBFee']);if($a<=0||$b<=0)throw new ToolException('invalid_tool_input');
+        $na=trim((string)$in['proposalAName']);$nb=trim((string)$in['proposalBName']);if(mb_strtolower($na)===mb_strtolower($nb))throw new ToolException('proposal_names_must_differ');
+        $lower=$a<=$b?$na:$nb;$diff=abs($a-$b);
+        return $this->register($o,$u,$projectId,'proposal_comparisons','Compare '.$na.' vs '.$nb,null,$na.' R '.number_format($a/100,2,'.','').' vs '.$nb.' R '.number_format($b/100,2,'.','').'. '.$lower.' is lower by R '.number_format($diff/100,2,'.','').'. Fee alone is not the decision: compare scope.',['proposalAName'=>$na,'proposalAFeeCents'=>$a,'proposalAScope'=>mb_substr((string)$in['proposalAScope'],0,2000),'proposalBName'=>$nb,'proposalBFeeCents'=>$b,'proposalBScope'=>mb_substr((string)$in['proposalBScope'],0,2000),'differenceCents'=>$diff,'lowerFee'=>$lower]);
+    }
+    private function cpdActivity(string $o,string $u,string $role,array $context,array $in): array
+    {
+        if(!(new PermissionService())->allows($role,'tools.use'))throw new ToolException('tool_write_forbidden');
+        $h=(float)$in['hours'];if($h<=0||$h>100)throw new ToolException('cpd_hours_invalid');
+        if($in['completedOn']>(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('Y-m-d'))throw new ToolException('cpd_date_in_future');
+        $q=$this->pdo->prepare("SELECT 1 FROM module_records WHERE organisation_id=UNHEX(:o) AND created_by=UNHEX(:u) AND module_key='cpd_activity_log' AND title=:t AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.completedOn'))=:d LIMIT 1");$q->execute(['o'=>$o,'u'=>$u,'t'=>mb_substr(trim((string)$in['activityTitle']),0,220),'d'=>$in['completedOn']]);if($q->fetchColumn()!==false)throw new ToolException('cpd_activity_already_logged');
+        return $this->register($o,$u,null,'cpd_activity_log',(string)$in['activityTitle'],null,$in['provider'].', '.$h.' hours on '.$in['completedOn'].'. Self-declared until a certificate is attached.',['provider'=>(string)$in['provider'],'completedOn'=>(string)$in['completedOn'],'hours'=>$h,'reflection'=>mb_substr((string)$in['reflection'],0,2000),'professionalRole'=>(string)($context['professionalRole']??''),'cycleYear'=>(int)substr((string)$in['completedOn'],0,4)]);
+    }
+    private function freelancerChecklist(string $o,string $u,string $role,array $in): array
+    {
+        if(!(new PermissionService())->allows($role,'tools.use'))throw new ToolException('tool_write_forbidden');
+        $items=array_values(array_filter(array_map('trim',(array)$in['items']),static fn($x)=>$x!==''));if($items===[]||count($items)>50)throw new ToolException('invalid_tool_input');
+        return $this->register($o,$u,null,'freelancer_resources',(string)$in['checklistTitle'],null,count($items).' checklist items for freelancers in this company.',['items'=>$items,'notes'=>mb_substr((string)$in['notes'],0,2000)]);
+    }
+    private function governanceReview(string $o,string $u,string $role,array $in): array
+    {
+        if(!(new PermissionService())->allows($role,'members.manage')&&!(new PlatformRoleService($this->pdo))->isPlatformAdmin($u))throw new ToolException('governance_review_forbidden');
+        $one=function(string $sql,array $a){$q=$this->pdo->prepare($sql);$q->execute($a);return (int)$q->fetchColumn();};
+        $members=$one('SELECT COUNT(*) FROM organisation_memberships WHERE organisation_id=UNHEX(:o)',['o'=>$o]);
+        $audit=$one('SELECT COUNT(*) FROM audit_events WHERE organisation_id=UNHEX(:o) AND created_at>=UTC_TIMESTAMP()-INTERVAL 30 DAY',['o'=>$o]);
+        $gates=$one("SELECT COUNT(*) FROM agent_approval_gates WHERE organisation_id=UNHEX(:o) AND status='pending'",['o'=>$o]);
+        $ver=$one("SELECT COUNT(*) FROM verification_records v JOIN organisation_memberships m ON m.user_id=v.user_id AND m.organisation_id=UNHEX(:o) WHERE v.grade IN ('self_declared','document_uploaded')",['o'=>$o]);
+        $findings=array_values(array_filter(array_map('trim',(array)$in['findings']),static fn($x)=>$x!==''));
+        return $this->register($o,$u,null,'governance_reviews',(string)$in['reviewTitle'],null,"Scope: ".$in['scope']."\nMembers {$members}, audit events (30 days) {$audit}, pending AI gates {$gates}, unverified professional records {$ver}.\nFindings:\n- ".implode("\n- ",$findings),['scope'=>mb_substr((string)$in['scope'],0,2000),'findings'=>$findings,'reviewedOn'=>(string)$in['reviewedOn'],'pendingVerifications'=>$ver,'openAiGates'=>$gates,'auditEvents30d'=>$audit,'members'=>$members]);
+    }
+    private function paymentRate(string $o,string $u,array $in): array
+    {
+        if(!(new PlatformRoleService($this->pdo))->isPlatformAdmin($u))throw new ToolException('payment_rate_forbidden');
+        $pf=$this->pct($in['platformFeePercent'],20);$ef=$this->pct($in['escrowFeePercent'],10);
+        if($in['effectiveDate']<(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('Y-m-d'))throw new ToolException('payment_rate_effective_date_past');
+        if(mb_strlen(trim((string)$in['reason']))<10)throw new ToolException('invalid_tool_input');
+        return $this->register($o,$u,null,'payment_rate_configs',(string)$in['configName'],null,'Proposed platform fee '.$pf.'% and escrow fee '.$ef.'% from '.$in['effectiveDate'].'. Needs a second platform admin to approve. Reason: '.$in['reason'],['platformFeePercent'=>$pf,'escrowFeePercent'=>$ef,'effectiveDate'=>(string)$in['effectiveDate'],'reason'=>mb_substr((string)$in['reason'],0,2000)],(string)$in['effectiveDate']);
     }
 }
