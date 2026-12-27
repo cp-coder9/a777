@@ -13,6 +13,16 @@ final readonly class ComplianceCalculatorService
 
     public function __construct(private ComplianceRuleRegistry $rules) {}
 
+    /** Resolve the rule version for this company: the id given when it belongs here, else the company's current version, else seed the implementation version for an owner/admin. */
+    public function resolveSource(string $organisationId,string $userId,string $role,string $toolId,mixed $requested): string
+    {
+        $key=$toolId==='refuse_area_calculator'?'municipal_refuse':'sans_10400_xa';
+        if(is_string($requested)&&preg_match('/\A[a-f0-9]{32}\z/i',$requested)===1){try{$found=$this->rules->get($organisationId,strtolower($requested));if(($found['ruleKey']??'')===$key&&($found['status']??'')!=='withdrawn')return(string)$found['id'];}catch(ComplianceException){}}
+        try{return(string)$this->rules->current($organisationId,$key)['id'];}catch(ComplianceException){}
+        try{$seed=$key==='municipal_refuse'?$this->rules->ensureRefuseImplementationSeed($organisationId,$userId,$role):$this->rules->ensureImplementationSeed($organisationId,$userId,$role);return(string)$seed['id'];}catch(ComplianceException){}
+        throw new ComplianceException('compliance_rule_not_found');
+    }
+
     /** @param array<string,mixed> $input @return array<string,mixed> */
     public function calculate(string $organisationId,string $sourceVersionId,string $toolId,array $input): array
     {

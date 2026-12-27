@@ -47,6 +47,11 @@ final readonly class ModuleToolActions
         $organisationId=(string)($context['organisationId']??'');$userId=(string)($context['userId']??'');$role=(string)($context['role']??'');
         if($organisationId===''||$userId==='')throw new ToolException('tool_context_missing');
         $in=$record['input'];
+        $a0=$context['assignment']??[];$inProject=is_array($a0)&&($a0['mode']??'')==='internal_project'&&is_string($a0['projectId']??null)&&$a0['projectId']!=='';
+        if(!$inProject&&in_array($toolId,self::PROJECT_BOUND,true)){
+            if(in_array($toolId,['payment_dashboard','package_scope_viewer','progress_viewer'],true))return $this->outsideProjectRead($toolId,$record,$context);
+            return $this->unassignedDraft($toolId,$record);
+        }
         try{
             $result=match($toolId){
                 'rfi_generator'=>$this->createRfi($organisationId,$userId,$role,$this->projectId($context),$in),
@@ -80,12 +85,13 @@ final readonly class ModuleToolActions
                 'catalogue_manager'=>$this->catalogueRevision($organisationId,$userId,$role,$this->projectId($context),$in),
                 'quote_response'=>$this->supplierQuote($organisationId,$userId,$role,$this->projectId($context),$in),
                 'delivery_note'=>$this->deliveryNote($organisationId,$userId,$role,$this->projectId($context),$in),
-                'freelancer_timesheet'=>$this->freelancerTimesheet($organisationId,$userId,$role,$in),
-                'deliverable_submission'=>$this->freelancerDeliverable($organisationId,$userId,$role,$in),
+                'freelancer_timesheet'=>$this->freelancerTimesheet($organisationId,$userId,$role,$in,$inProject?strtolower((string)$a0['projectId']):null),
+                'deliverable_submission'=>$this->freelancerDeliverable($organisationId,$userId,$role,$in,$inProject?strtolower((string)$a0['projectId']):null),
                 'ai_review_queue'=>$this->aiReview($userId,$in),
                 default=>throw new ToolException('unknown_tool'),
             };
         }catch(ToolException $e){throw $e;}
+        catch(\PDOException $e){if((string)$e->getCode()==='23000'&&str_contains($e->getMessage(),'Duplicate'))throw new ToolException('tool_record_duplicate');throw $e;}
         catch(SiteExecutionException $e){throw new ToolException($e->getMessage());}
         catch(TrustException $e){throw new ToolException($e->getMessage());}
         catch(\Architex\Platform\SupplierProcurement\SupplierProcurementException|\Architex\Platform\Freelancer\JobTicketMarketplaceException|\Architex\Platform\Agent\AgentOrchestrationException|\Architex\Platform\Procurement\ProcurementException|\Architex\Platform\ModuleRecords\ModuleRecordException|\Architex\Platform\Fees\FeeException|\Architex\Platform\Finance\CommercialControlException|\Architex\Platform\Documents\DocumentException|\Architex\Platform\Brief\BriefException $e){throw new ToolException($e->getMessage());}
@@ -96,6 +102,65 @@ final readonly class ModuleToolActions
         $record['status']=$status;$record['advisoryOnly']=false;
         $record['moduleRecord']=['module'=>$module,'id'=>$recordId,'status'=>$status,'data'=>$data];
         $record['limitations']='This run wrote to (or read from) the '.$module.' module. The module record is the source of truth; this tool run is the audit link to it.';
+        return $record;
+    }
+
+    /**
+     * Site diary inside a project: write the entry as the project's daily log (one per date) so it shows
+     * in Site execution. Outside a project the entry stays a standalone diary record in the user's company.
+     * @param array<string,mixed> $out @param array<string,mixed> $context @return array<string,mixed>
+     */
+    public function siteDiaryToProject(array $out,array $context): array
+    {
+        $a=$context['assignment']??[];
+        if(!is_array($a)||($a['mode']??'')!=='internal_project'||!is_string($a['projectId']??null)||$a['projectId']===''){$out['moduleRecord']=null;$out['savedTo']='standalone_company_record';return $out;}
+        $o=(string)($context['organisationId']??'');$u=(string)($context['userId']??'');$role=(string)($context['role']??'');$p=strtolower($a['projectId']);
+        $this->assertWrite($role);
+        $weather=trim((string)$out['weather']);$location=trim((string)$out['location']);
+        $acts=array_map(static fn($x)=>'Activity: '.$x,(array)$out['activities']);
+        $notes=$out['notes']!==null&&trim((string)$out['notes'])!==''?[(string)$out['notes']]:[];
+        try{
+            $log=$this->site->createDailyLog($o,$u,$role,$p,['logDate'=>$out['date'],'weather'=>mb_substr(($location!==''?$location.': ':'').($weather!==''?$weather:'Not recorded'),0,1000),'labour'=>['Workforce on site'=>(int)$out['labourCount']],'plant'=>(int)$out['plantCount']>0?[(int)$out['plantCount'].' plant items on site']:[],'deliveries'=>array_values((array)$out['deliveries']),'visitors'=>[],'delays'=>array_values((array)$out['delays']),'safetyNotes'=>array_values(array_merge($acts,$notes)),'humanConfirmed'=>true]);
+        }catch(SiteExecutionException $e){throw new ToolException($e->getMessage());}
+        $out['title']='Site diary entry '.$out['date'];$out['advisoryOnly']=false;$out['savedTo']='project_daily_log';
+        $out['moduleRecord']=['module'=>'site_execution.daily_log','id'=>(string)($log['id']??''),'status'=>(string)($log['status']??'submitted'),'data'=>['logDate'=>$out['date'],'projectId'=>$p]];
+        $out['limitations']='Written to the project daily log in Site execution. Weather, attendance, plant and delays are as entered and not independently verified.';
+        return $out;
+    }
+
+    private const PROJECT_BOUND=['rfi_generator','rfi_response','snag_creator','payment_claim_builder','drawing_register','brief_wizard','technical_brief','warranty_upload','shop_drawing_submission','doc_control_issue','payment_dashboard','progress_viewer','cad_upload_check','snag_evidence_upload','material_procurement','package_scope_viewer','plant_register','workforce_timesheet','tender_bid_bench','soft_cost_estimator','proposal_comparison','catalogue_manager','quote_response','delivery_note'];
+
+    /**
+     * Outside a project a project tool keeps its checked record in the user's own company as an unassigned draft.
+     * Assigning the run to a project later writes it into that project's module (ToolboxEngine::assign).
+     * @param array<string,mixed> $record @return array<string,mixed>
+     */
+    private function unassignedDraft(string $toolId,array $record): array
+    {
+        $record['status']='unassigned_draft';$record['advisoryOnly']=false;$record['savedTo']='unassigned_draft';
+        $record['moduleRecord']=null;
+        $record['nextStep']='Assign this run to a project to write it into that project\'s module.';
+        $record['limitations']='Saved in your company as an unassigned draft. It is not in any project module until you assign it to a project.';
+        return $record;
+    }
+
+    /** Readers outside a project: find the claim or package in the user's projects, or list progress across them. @param array<string,mixed> $record @param array<string,mixed> $context @return array<string,mixed> */
+    private function outsideProjectRead(string $toolId,array $record,array $context): array
+    {
+        $o=(string)$context['organisationId'];$u=(string)$context['userId'];$role=(string)($context['role']??'');$in=$record['input'];
+        $access=new \Architex\Platform\Authorization\ProjectAccessService($this->pdo);
+        $allowed=$access->hasOrganisationWideAccess($role)?null:$access->accessibleProjectIds($o,$u);
+        $ok=fn(string $p)=>$allowed===null||in_array($p,$allowed,true);
+        $project=null;
+        if($toolId==='payment_dashboard'){$q=$this->pdo->prepare('SELECT LOWER(HEX(b.project_id)) FROM commercial_payment_claims c JOIN commercial_baselines b ON b.id=c.baseline_id WHERE c.organisation_id=UNHEX(:o) AND LOWER(c.claim_number)=LOWER(:n)');$q->execute(['o'=>$o,'n'=>trim((string)$in['reference'])]);foreach($q->fetchAll(PDO::FETCH_COLUMN) as $p)if($ok((string)$p)){$project=(string)$p;break;}if($project===null)throw new ToolException('payment_claim_not_found');}
+        if($toolId==='package_scope_viewer'){$q=$this->pdo->prepare('SELECT LOWER(HEX(project_id)) FROM procurement_packages WHERE organisation_id=UNHEX(:o) AND package_number=:n');$q->execute(['o'=>$o,'n'=>trim((string)$in['packageReference'])]);foreach($q->fetchAll(PDO::FETCH_COLUMN) as $p)if($ok((string)$p)){$project=(string)$p;break;}if($project===null)throw new ToolException('procurement_package_not_found');}
+        if($toolId==='progress_viewer'&&trim((string)($in['projectReference']??''))!==''){$q=$this->pdo->prepare('SELECT LOWER(HEX(id)) FROM projects WHERE organisation_id=UNHEX(:o) AND (LOWER(project_code)=LOWER(:n) OR LOWER(project_name)=LOWER(:m))');$q->execute(['o'=>$o,'n'=>trim((string)$in['projectReference']),'m'=>trim((string)$in['projectReference'])]);foreach($q->fetchAll(PDO::FETCH_COLUMN) as $p)if($ok((string)$p)){$project=(string)$p;break;}}
+        if($project!==null){$context['assignment']=['mode'=>'internal_project','projectId'=>$project];$out=$this->perform($toolId,$record,$context);$out['foundInProject']=$project;return $out;}
+        $q=$this->pdo->prepare('SELECT LOWER(HEX(id)) FROM projects WHERE organisation_id=UNHEX(:o) ORDER BY created_at DESC LIMIT 50');$q->execute(['o'=>$o]);$rows=[];
+        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $p){if(!$ok((string)$p))continue;[, , ,$d]=$this->projectProgress($o,$u,(string)$p,$in);$d['projectId']=(string)$p;$rows[]=$d;}
+        $record['status']='read';$record['advisoryOnly']=false;
+        $record['moduleRecord']=['module'=>'projects.progress','id'=>null,'status'=>'read','data'=>['scope'=>'all_my_projects','projects'=>$rows,'projectCount'=>count($rows)]];
+        $record['limitations']='Progress across the projects you can see in this company. Counts come from each project\'s modules; the reported percentage is as entered.';
         return $record;
     }
 
@@ -123,6 +188,7 @@ final readonly class ModuleToolActions
     {
         $question=$in['question'].(trim((string)($in['details']??''))!==''?"\n\nDetails: ".$in['details']:'');
         $subject=trim($in['reference'].' '.$in['subject']);
+        $d=$this->pdo->prepare("SELECT COUNT(*) FROM site_rfis WHERE organisation_id=UNHEX(:o) AND project_id=UNHEX(:p) AND (subject=:ref OR subject LIKE :prefix)");$d->execute(['o'=>$o,'p'=>$projectId,'ref'=>trim((string)$in['reference']),'prefix'=>addcslashes(trim((string)$in['reference']),'%_\\').' %']);if((int)$d->fetchColumn()>0)throw new ToolException('rfi_reference_exists');
         $rfi=$this->site->createRfi($o,$u,$role,$projectId,['subject'=>mb_substr($subject,0,220),'question'=>$question,'discipline'=>$this->choice($in['discipline']??null,self::RFI_DISCIPLINES),'dueAt'=>$this->endOfDay($in['requiredBy']),'humanConfirmed'=>true,'linkedDocumentIds'=>[]]);
         return['site_execution.rfi',(string)($rfi['id']??''),(string)($rfi['status']??'open'),$rfi];
     }
@@ -143,6 +209,7 @@ final readonly class ModuleToolActions
     /** @param array<string,mixed> $in @return array{string,?string,string,array<string,mixed>} */
     private function createSnag(string $o,string $u,string $role,string $projectId,array $in): array
     {
+        $d=$this->pdo->prepare("SELECT COUNT(*) FROM site_snags WHERE organisation_id=UNHEX(:o) AND project_id=UNHEX(:p) AND description LIKE :pre");$d->execute(['o'=>$o,'p'=>$projectId,'pre'=>addcslashes(trim((string)$in['reference']),'%_\\').': %']);if((int)$d->fetchColumn()>0)throw new ToolException('site_snag_reference_exists');
         $snag=$this->site->createSnag($o,$u,$role,$projectId,['location'=>$in['location'],'description'=>$in['reference'].': '.$in['description'],'priority'=>$this->choice($in['priority']??null,self::SNAG_PRIORITIES),'responsibleParty'=>$in['responsibleParty'],'dueAt'=>$this->endOfDay($in['dueDate']),'evidenceIds'=>[],'blocksPayment'=>false,'humanConfirmed'=>true]);
         return['site_execution.snag',(string)($snag['id']??''),(string)($snag['status']??'open'),$snag];
     }
@@ -407,8 +474,8 @@ final readonly class ModuleToolActions
         $this->assertWrite($role);
         $cv=$this->cents($in['constructionValue']);if($cv<=0)throw new ToolException('invalid_tool_input');
         $pp=$this->pct($in['professionalPercent'],50);$cp=$this->pct($in['contingencyPercent'],50);$mun=$this->cents($in['municipalCosts']);
-        $prof=(int)round($cv*$pp/100);$cont=(int)round(($cv+$prof+$mun)*$cp/100);$total=$prof+$mun+$cont;
-        return $this->register($o,$u,$projectId,'cost_estimates','Soft cost estimate R '.number_format($total/100,2,'.',''),null,'Professional fees R '.number_format($prof/100,2,'.','').', municipal R '.number_format($mun/100,2,'.','').', contingency R '.number_format($cont/100,2,'.','').' (contingency on construction + fees + municipal).',['constructionValueCents'=>$cv,'professionalPercent'=>$pp,'professionalCents'=>$prof,'municipalCents'=>$mun,'contingencyPercent'=>$cp,'contingencyCents'=>$cont,'totalSoftCents'=>$total]);
+        $prof=(int)round($cv*$pp/100);$cont=(int)round(($prof+$mun)*$cp/100);$total=$prof+$mun+$cont;
+        return $this->register($o,$u,$projectId,'cost_estimates','Soft cost estimate R '.number_format($total/100,2,'.',''),null,'Professional fees R '.number_format($prof/100,2,'.','').', municipal R '.number_format($mun/100,2,'.','').', contingency R '.number_format($cont/100,2,'.','').' (contingency on professional fees + municipal costs, matching the tool result).',['constructionValueCents'=>$cv,'professionalPercent'=>$pp,'professionalCents'=>$prof,'municipalCents'=>$mun,'contingencyPercent'=>$cp,'contingencyCents'=>$cont,'totalSoftCents'=>$total]);
     }
     private function compareProposals(string $o,string $u,string $role,string $projectId,array $in): array
     {
@@ -462,7 +529,7 @@ final readonly class ModuleToolActions
         $q=$this->pdo->prepare("SELECT LOWER(HEX(r.id)) FROM controlled_documents d JOIN document_revisions r ON r.id=d.current_revision_id WHERE d.organisation_id=UNHEX(:o) AND d.project_id=UNHEX(:p) AND r.status='approved' ORDER BY r.created_at DESC LIMIT 10");$q->execute(['o'=>$o,'p'=>$projectId]);$docs=$q->fetchAll(PDO::FETCH_COLUMN);
         if($docs===[])throw new ToolException('material_documents_required');
         $pr=$this->pdo->prepare('SELECT municipality,project_name FROM projects WHERE id=UNHEX(:p) AND organisation_id=UNHEX(:o)');$pr->execute(['p'=>$projectId,'o'=>$o]);$proj=$pr->fetch(PDO::FETCH_ASSOC);if(!is_array($proj))throw new ToolException('project_not_found');
-        $number='MAT-'.(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('ymd-His');
+        $number='MAT-'.(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('ymd-His').'-'.strtoupper(bin2hex(random_bytes(2)));
         $pkg=(new \Architex\Platform\Procurement\ProcurementService($this->pdo,new \Architex\Platform\Procurement\ProcurementScopeClassifier()))->createPackage($o,$u,$role,$projectId,['packageNumber'=>$number,'title'=>mb_substr(trim((string)$in['listTitle']),0,220),'procurementType'=>'supplier','procurementNeed'=>mb_substr(trim((string)$in['listTitle']),0,500),'procurementMethod'=>'rfq','methodReason'=>'Material list raised from the toolbox; suppliers quote per line.','scopeSummary'=>"Materials:\n- ".implode("\n- ",$items),'estimatedValueZar'=>round($budget/100,2),'complexity'=>'low','urgency'=>'normal','province'=>'Gauteng','location'=>mb_substr((string)($proj['municipality']?:$proj['project_name']),0,220),'requiredTrades'=>[],'requiredSpecialists'=>[],'requiredReturnables'=>['Priced quotation per line','Delivery lead time'],'evaluationCriteria'=>['price'=>60,'lead_time'=>25,'returnables'=>15],'documentRevisionIds'=>$docs,'municipalReadinessScore'=>0,'deadlineAt'=>$in['requiredBy'].'T17:00:00+02:00']);
         return['procurement.package',(string)$pkg['id'],(string)$pkg['status'],['packageNumber'=>$pkg['packageNumber'],'title'=>$pkg['title'],'lines'=>count($items),'estimatedValueZar'=>$pkg['estimatedValueZar'],'deadlineAt'=>$pkg['deadlineAt'],'documents'=>count($docs)]];
     }
@@ -538,29 +605,44 @@ final readonly class ModuleToolActions
         return new \Architex\Platform\Freelancer\JobTicketMarketplaceService($this->pdo,new \Architex\Platform\Freelancer\JobTicketMarketplacePolicy());
     }
 
-    /** The one active engagement where this user is the engaged freelancer. */
-    private function ownEngagement(string $o,string $u): array
+    /**
+     * The active engagement where this user is the engaged freelancer. Inside a project it must be the
+     * engagement the supervising professional linked to that project; outside a project it is the user's
+     * one active engagement (any project link).
+     * @return array{id:string,org:string,project:?string,porg:string,prole:string}
+     */
+    private function ownEngagement(string $o,string $u,?string $projectId=null): array
     {
-        $s=$this->pdo->prepare("SELECT LOWER(HEX(e.id)) id,LOWER(HEX(e.organisation_id)) org FROM freelancer_engagements e JOIN freelancer_profiles p ON p.id=e.freelancer_profile_id WHERE p.organisation_id=UNHEX(:o) AND p.user_id=UNHEX(:u) AND e.status='active' ORDER BY e.created_at DESC LIMIT 2");$s->execute(['o'=>$o,'u'=>$u]);$rows=$s->fetchAll(PDO::FETCH_ASSOC);
-        if($rows===[])throw new ToolException('freelancer_engagement_not_found');if(count($rows)>1)throw new ToolException('freelancer_engagement_ambiguous');return $rows[0];
+        $sql="SELECT LOWER(HEX(e.id)) id,LOWER(HEX(e.organisation_id)) org,LOWER(HEX(e.project_id)) project,LOWER(HEX(p.organisation_id)) porg FROM freelancer_engagements e JOIN freelancer_profiles p ON p.id=e.freelancer_profile_id WHERE p.user_id=UNHEX(:u) AND e.status='active' AND (p.organisation_id=UNHEX(:o) OR e.organisation_id=UNHEX(:o2))";
+        $args=['o'=>$o,'o2'=>$o,'u'=>$u];
+        // Inside a project the freelancer works in the project's organisation, which is usually neither the
+        // freelancer's own firm nor the supervisor's. The engagement link to this project, the user being the
+        // engaged freelancer, and the engine's project-team check are what scope it, not the organisation.
+        if($projectId!==null){$sql=str_replace(' AND (p.organisation_id=UNHEX(:o) OR e.organisation_id=UNHEX(:o2))','',$sql).' AND e.project_id=UNHEX(:p)';$args=['u'=>$u,'p'=>$projectId];}
+        $s=$this->pdo->prepare($sql.' ORDER BY e.created_at DESC LIMIT 2');$s->execute($args);$rows=$s->fetchAll(PDO::FETCH_ASSOC);
+        if($rows===[])throw new ToolException($projectId!==null?'freelancer_engagement_not_linked_to_project':'freelancer_engagement_not_found');if(count($rows)>1)throw new ToolException('freelancer_engagement_ambiguous');
+        $r=$rows[0];$r['project']=($r['project']??'')!==''?(string)$r['project']:null;
+        // The marketplace service acts in the freelancer's own firm, so it needs their role there, not their project role.
+        $m=$this->pdo->prepare("SELECT role FROM organisation_memberships WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u) AND status='active' LIMIT 1");$m->execute(['o'=>$r['porg'],'u'=>$u]);$r['prole']=(string)($m->fetchColumn()?:'');
+        return $r;
     }
 
-    private function freelancerTimesheet(string $o,string $u,string $role,array $in): array
+    private function freelancerTimesheet(string $o,string $u,string $role,array $in,?string $projectId=null): array
     {
-        $this->assertWrite($role);$e=$this->ownEngagement($o,$u);
+        $this->assertWrite($role);$e=$this->ownEngagement($o,$u,$projectId);
         $start=new DateTimeImmutable((string)$in['periodStart']);$end=new DateTimeImmutable((string)$in['periodEnd']);$days=(int)$start->diff($end)->format('%r%a')+1;
         if($days<1||$days>7)throw new ToolException('freelancer_timesheet_period_invalid');
         $today=(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('Y-m-d');if($end->format('Y-m-d')>$today)throw new ToolException('freelancer_timesheet_period_future');
         $hours=(float)$in['hours'];$rate=$this->cents($in['hourlyRate']);if($hours<=0||$hours>$days*24||$rate<=0)throw new ToolException('invalid_tool_input');
         $notes=trim((string)$in['deliverableNotes']);if(mb_strlen($notes)<5)throw new ToolException('invalid_tool_input');
         $per=round($hours/$days,2);$entries=[];$left=$hours;for($i=0;$i<$days;$i++){$h=$i===$days-1?round($left,2):$per;$left-=$h;if($h>0)$entries[]=['workDate'=>$start->modify("+$i day")->format('Y-m-d'),'hours'=>$h,'description'=>mb_substr($notes,0,1000)];}
-        $t=$this->freelancerService()->submitTimesheet($o,$u,$role,$e['id'],['weekEnding'=>$end->format('Y-m-d'),'entries'=>$entries,'milestones'=>[],'notes'=>trim((string)$in['worker']).': '.$notes.' Rate R '.number_format($rate/100,2,'.','').'/h.']);
-        return ['freelancer.timesheet',(string)$t['id'],(string)($t['status']??'submitted'),['engagementId'=>$e['id'],'weekEnding'=>$end->format('Y-m-d'),'totalHours'=>round($hours,2),'hourlyRateZar'=>number_format($rate/100,2,'.',''),'valueZar'=>number_format(round($hours*$rate)/100,2,'.','')]];
+        $t=$this->freelancerService()->submitTimesheet($e['porg'],$u,$e['prole']?:$role,$e['id'],['weekEnding'=>$end->format('Y-m-d'),'entries'=>$entries,'milestones'=>[],'notes'=>trim((string)$in['worker']).': '.$notes.' Rate R '.number_format($rate/100,2,'.','').'/h.']);
+        return ['freelancer.timesheet',(string)$t['id'],(string)($t['status']??'submitted'),['engagementId'=>$e['id'],'projectId'=>$e['project'],'weekEnding'=>$end->format('Y-m-d'),'totalHours'=>round($hours,2),'hourlyRateZar'=>number_format($rate/100,2,'.',''),'valueZar'=>number_format(round($hours*$rate)/100,2,'.','')]];
     }
 
-    private function freelancerDeliverable(string $o,string $u,string $role,array $in): array
+    private function freelancerDeliverable(string $o,string $u,string $role,array $in,?string $projectId=null): array
     {
-        $this->assertWrite($role);$e=$this->ownEngagement($o,$u);
+        $this->assertWrite($role);$e=$this->ownEngagement($o,$u,$projectId);
         $files=[];foreach((array)$in['evidenceReferences'] as $line){$line=trim((string)$line);if($line==='')continue;
             if(preg_match('/\A(.+?)\s+(?:sha256:)?([a-f0-9]{64})\z/i',$line,$m)===1){$files[]=['storedFileId'=>null,'name'=>trim($m[1]),'sha256'=>strtolower($m[2])];continue;}
             if(preg_match('/\A[a-f0-9]{32}\z/i',$line)===1){$s=$this->pdo->prepare("SELECT LOWER(HEX(id)) id,original_name,sha256 FROM stored_files WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:o) AND deleted_at IS NULL");$s->execute(['id'=>strtolower($line),'o'=>$o]);$f=$s->fetch(PDO::FETCH_ASSOC);if(is_array($f)&&preg_match('/\A[a-f0-9]{64}\z/',(string)$f['sha256'])===1){$files[]=['storedFileId'=>$f['id'],'name'=>(string)$f['original_name'],'sha256'=>(string)$f['sha256']];continue;}}
@@ -568,9 +650,9 @@ final readonly class ModuleToolActions
         if($files===[])throw new ToolException('deliverable_evidence_invalid');
         $today=(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('Y-m-d');if((string)$in['submittedOn']>$today)throw new ToolException('deliverable_date_future');
         $title=trim((string)$in['reference']).' '.trim((string)$in['title']);
-        $d=$this->freelancerService()->submitDeliverable($o,$u,$role,$e['id'],['name'=>mb_substr($title,0,220),'description'=>'Deliverable '.trim((string)$in['reference']).' submitted on '.$in['submittedOn'].' for sign-off by '.trim((string)$in['supervisor']).'.','files'=>$files,'submissionNote'=>'Submitted for supervisor sign-off ('.trim((string)$in['supervisor']).').']);
+        $d=$this->freelancerService()->submitDeliverable($e['porg'],$u,$e['prole']?:$role,$e['id'],['name'=>mb_substr($title,0,220),'description'=>'Deliverable '.trim((string)$in['reference']).' submitted on '.$in['submittedOn'].' for sign-off by '.trim((string)$in['supervisor']).'.','files'=>$files,'submissionNote'=>'Submitted for supervisor sign-off ('.trim((string)$in['supervisor']).').']);
         $id=(string)($d['id']??$d['deliverable']['id']??'');
-        return ['freelancer.deliverable',$id,(string)($d['status']??$d['deliverable']['status']??'submitted'),['engagementId'=>$e['id'],'reference'=>trim((string)$in['reference']),'title'=>trim((string)$in['title']),'files'=>count($files),'supervisor'=>trim((string)$in['supervisor'])]];
+        return ['freelancer.deliverable',$id,(string)($d['status']??$d['deliverable']['status']??'submitted'),['engagementId'=>$e['id'],'projectId'=>$e['project'],'reference'=>trim((string)$in['reference']),'title'=>trim((string)$in['title']),'files'=>count($files),'supervisor'=>trim((string)$in['supervisor'])]];
     }
 
     private function aiReview(string $u,array $in): array

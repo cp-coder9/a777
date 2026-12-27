@@ -239,6 +239,50 @@ final class JobTicketMarketplaceServiceTest extends MariaDbTestCase
         self::assertSame(2,(int)$this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE organisation_id=UNHEX('$freelancerOrg') AND action='toolbox.module_action'")->fetchColumn());
     }
 
+    public function testSupervisorLinksEngagementToProjectAndToolsRunInsideIt():void
+    {
+        [$clientOrg,$client]=$this->tenant('lnk-client');
+        [$bepOrg,$bep,$bepProject]=$this->tenant('lnk-bep',true);
+        [$freelancerOrg,$freelancer]=$this->tenant('lnk-freelancer');
+        [$outsiderOrg,$outsider,$outsiderProject]=$this->tenant('lnk-outsider',true);
+        $this->verifiedProfessional($bepOrg,$bep,'SACAP','PrArch LNK-25');
+        $this->verifiedProfessional($freelancerOrg,$freelancer,'Portfolio review','SPEC LNK-25');
+        $this->professionalProfile($bepOrg,$bep,'registered_architect');
+        $this->listing($bepOrg,$bep,'specialist_consultant',['architectural_design'],['Johannesburg']);
+        $service=new JobTicketMarketplaceService($this->pdo,new JobTicketMarketplacePolicy());
+        $profile=$service->upsertFreelancerProfile($freelancerOrg,$freelancer,'owner',['displayName'=>'Link BIM specialist','discipline'=>'draughtsperson_bim_modeller','registrationStatus'=>'specialist','council'=>null,'councilRegistrationNumber'=>null,'councilExpiryDate'=>null,'publicSummary'=>'Supervised Revit and CAD production support.','portfolioRefs'=>['portfolio-lnk'],'serviceAreas'=>['Johannesburg'],'capacityStatus'=>'available','expectedVersion'=>null]);
+        $service->publishFreelancerProfile($freelancerOrg,$freelancer,'owner',$profile['version'],true,'Reviewed the public-safe profile and current trust evidence.');
+        $root=$service->createTicket($clientOrg,$client,'owner',null,$this->ticketPayload('public',[]));
+        $bepQuote=$service->submitQuotation($bepOrg,$bep,'owner','registered_bep',$root['id'],['amount'=>125000,'currency'=>'ZAR','scope'=>'Lead architectural service.','exclusions'=>[],'qualifications'=>['Verified Pr Arch'],'deliverables'=>['Working drawings'],'timeline'=>'Six weeks','conflictDeclared'=>false,'conflictDetail'=>null]);
+        $root=$service->acceptQuotation($clientOrg,$client,'owner',$root['id'],$bepQuote['id'],$bepQuote['ticketVersion'],true,'Client selected the verified lead professional.');
+        $child=$service->expandTicket($bepOrg,$bep,'owner',$root['id'],$root['version'],'freelancer_draughtsperson',$this->childPayload('direct',[$freelancer]));
+        $fq=$service->submitQuotation($freelancerOrg,$freelancer,'owner','freelancer_specialist',$child['ticket']['id'],['amount'=>16000,'currency'=>'ZAR','scope'=>'Supervised Revit production support.','exclusions'=>[],'qualifications'=>['Supervised.'],'deliverables'=>['Working drawing set'],'timeline'=>'Four working days','conflictDeclared'=>false,'conflictDetail'=>null]);
+        $engagement=$service->acceptFreelancerQuotation($bepOrg,$bep,'owner',$child['ticket']['id'],$fq['id'],$fq['ticketVersion'],$bepOrg,$bep,'registered_architect',true,'Lead architect reviewed the supervised scope, quote and route.');
+        self::assertNull($engagement['projectId']);
+        $reason=function(callable$c){try{$c();return'none';}catch(\Throwable$e){return property_exists($e,'reason')?(string)$e->reason:$e->getMessage();}};
+        self::assertSame('freelancer_not_on_project_team',$reason(fn()=>$service->linkEngagementProject($bepOrg,$bep,'owner',$engagement['id'],$bepProject)));
+        $this->pdo->prepare("INSERT INTO project_team_members(id,organisation_id,project_id,user_id,discipline,role_label,verification_grade,status,invited_by,accepted_at) VALUES(UNHEX(:id),UNHEX(:o),UNHEX(:p),UNHEX(:u),'freelancer','Freelancer','not_required','active',UNHEX(:by),UTC_TIMESTAMP(6))")->execute(['id'=>\Architex\Platform\Identity\Identifier::generate(),'o'=>$bepOrg,'p'=>$bepProject,'u'=>$freelancer,'by'=>$bep]);
+        self::assertSame('freelancer_execution_reviewer_required',$reason(fn()=>$service->linkEngagementProject($freelancerOrg,$freelancer,'owner',$engagement['id'],$bepProject)));
+        self::assertSame('freelancer_execution_reviewer_required',$reason(fn()=>$service->linkEngagementProject($outsiderOrg,$outsider,'owner',$engagement['id'],$bepProject)));
+        self::assertSame('freelancer_engagement_project_access_denied',$reason(fn()=>$service->linkEngagementProject($bepOrg,$bep,'owner',$engagement['id'],$outsiderProject)));
+        self::assertSame('freelancer_engagement_project_invalid',$reason(fn()=>$service->linkEngagementProject($bepOrg,$bep,'owner',$engagement['id'],'not-an-id')));
+        $tools=new \Architex\Platform\Toolbox\ModuleToolActions($this->pdo,new \Architex\Platform\SiteExecution\SiteExecutionService($this->pdo),new \Architex\Platform\Trust\VerificationService($this->pdo));
+        $ts=['worker'=>'Link BIM specialist','periodStart'=>'2026-12-14','periodEnd'=>'2026-12-18','hours'=>20,'hourlyRate'=>450,'deliverableNotes'=>'Working drawing set from lead architect markups.'];
+        $inProject=['organisationId'=>$freelancerOrg,'userId'=>$freelancer,'role'=>'owner','assignment'=>['mode'=>'internal_project','projectId'=>$bepProject]];
+        self::assertSame('freelancer_engagement_not_linked_to_project',$reason(fn()=>$tools->perform('freelancer_timesheet',['input'=>$ts],$inProject)));
+        $linked=$service->linkEngagementProject($bepOrg,$bep,'owner',$engagement['id'],$bepProject);
+        self::assertSame($bepProject,$linked['projectId']);
+        self::assertSame(1,(int)$this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE action='freelancer.engagement_project_linked' AND subject_id=UNHEX('{$engagement['id']}')")->fetchColumn());
+        $t=$tools->perform('freelancer_timesheet',['input'=>$ts],$inProject);
+        self::assertSame($bepProject,$t['moduleRecord']['data']['projectId']);self::assertSame('9000.00',$t['moduleRecord']['data']['valueZar']);
+        $d=$tools->perform('deliverable_submission',['input'=>['reference'=>'DEL-LNK-01','title'=>'Working drawing set','evidenceReferences'=>['A-101.pdf '.str_repeat('cd',32)],'submittedOn'=>'2026-12-18','supervisor'=>'Lead architect']],$inProject);
+        self::assertSame($bepProject,$d['moduleRecord']['data']['projectId']);
+        self::assertSame('freelancer_engagement_not_linked_to_project',$reason(fn()=>$tools->perform('freelancer_timesheet',['input'=>$ts],['assignment'=>['mode'=>'internal_project','projectId'=>$outsiderProject]]+$inProject)));
+        $unlinked=$service->linkEngagementProject($bepOrg,$bep,'owner',$engagement['id'],null);
+        self::assertNull($unlinked['projectId']);
+        self::assertSame(1,(int)$this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE action='freelancer.engagement_project_unlinked'")->fetchColumn());
+    }
+
     private function tenant(string$slug,bool$project=false):array
     {
         $organisation=Identifier::generate();$user=Identifier::generate();

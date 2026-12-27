@@ -90,7 +90,8 @@ final class EngineeringCalculatorServiceTest extends TestCase
             'wastePercent' => 10,
         ]);
         self::assertSame(18.0, $masonry['results']['netWallAreaM2']);
-        self::assertSame(248, $masonry['results']['unitsToOrder']);
+        self::assertSame(230, $masonry['results']['unitsToOrder']);
+        self::assertSame(10.0, $masonry['results']['jointMm']);
 
         $paint = $this->service->calculate('finishes_quantity_calculator', [
             'mode' => 'paint',
@@ -101,6 +102,8 @@ final class EngineeringCalculatorServiceTest extends TestCase
         ]);
         self::assertSame(22.0, $paint['results']['quantityToOrder']);
         self::assertSame('litres', $paint['results']['unit']);
+        self::assertSame('1 × 20 L + 2 × 1 L', $paint['results']['tinsToOrder']);
+        self::assertSame(0.0, $paint['results']['spareLitres']);
 
         $rate = $this->service->calculate('tender_rate_build_up_calculator', [
             'quantity' => 10,
@@ -130,6 +133,58 @@ final class EngineeringCalculatorServiceTest extends TestCase
         foreach ([$concrete,$masonry,$paint,$rate,$labour] as $output) {
             $this->assertControlledEvidence($output);
         }
+    }
+
+    public function testMasonryAllowsForMortarJointsAndEditableWaste(): void
+    {
+        $base = ['grossWallAreaM2'=>10,'openingsAreaM2'=>0,'unitLengthM'=>0.222,'unitHeightM'=>0.073];
+        $default = $this->service->calculate('masonry_quantity_calculator', $base);
+        self::assertSame(51.93, $default['results']['unitsPerM2']);
+        self::assertSame(10.0, $default['results']['jointMm']);
+        self::assertSame(5.0, $default['results']['wastePercent']);
+        self::assertSame(546, $default['results']['unitsToOrder']);
+        self::assertSame('232 × 83', $default['results']['moduleSizeMm']);
+        $noJoint = $this->service->calculate('masonry_quantity_calculator', $base+['jointMm'=>0,'wastePercent'=>0]);
+        self::assertSame(61.71, $noJoint['results']['unitsPerM2']);
+        self::assertSame(618, $noJoint['results']['unitsToOrder']);
+        $joint12 = $this->service->calculate('masonry_quantity_calculator', $base+['jointMm'=>12,'wastePercent'=>10]);
+        self::assertSame(50.28, $joint12['results']['unitsPerM2']);
+        self::assertSame(554, $joint12['results']['unitsToOrder']);
+        $this->expectException(EngineeringCalculatorException::class);
+        $this->service->calculate('masonry_quantity_calculator', $base+['jointMm'=>45]);
+    }
+
+    public function testConcreteGivesCementSandAndStoneForTheSelectedMix(): void
+    {
+        $elements = [['reference'=>'F1','lengthM'=>10,'widthM'=>0.5,'depthM'=>0.3,'quantity'=>2],['reference'=>'S1','lengthM'=>5,'widthM'=>4,'depthM'=>0.15,'quantity'=>1]];
+        $out = $this->service->calculate('concrete_quantity_calculator', ['elements'=>$elements,'wastePercent'=>5,'mix'=>'1:2:4']);
+        self::assertSame(6.3, $out['results']['orderVolumeM3']);
+        self::assertSame('1:2:4', $out['results']['mix']['ratio']);
+        self::assertSame(9.702, $out['results']['mix']['dryVolumeM3']);
+        self::assertSame(1995.8, $out['results']['materials']['cementKg']);
+        self::assertSame(40, $out['results']['materials']['cementBags50kg']);
+        self::assertSame(2.772, $out['results']['materials']['sandM3']);
+        self::assertSame(5.544, $out['results']['materials']['stoneM3']);
+        $custom = $this->service->calculate('concrete_quantity_calculator', ['elements'=>[['reference'=>'B','lengthM'=>1,'widthM'=>1,'depthM'=>1,'quantity'=>1]],'wastePercent'=>0,'mix'=>'custom','cementParts'=>1,'sandParts'=>3,'stoneParts'=>6]);
+        self::assertSame('1:3:6', $custom['results']['mix']['ratio']);
+        self::assertSame(5, $custom['results']['materials']['cementBags50kg']);
+        self::assertSame(4.44, $custom['results']['materials']['cementBagsExact']);
+        $plain = $this->service->calculate('concrete_quantity_calculator', ['elements'=>$elements,'wastePercent'=>5]);
+        self::assertArrayNotHasKey('materials', $plain['results']);
+        $this->expectException(EngineeringCalculatorException::class);
+        $this->service->calculate('concrete_quantity_calculator', ['elements'=>$elements,'wastePercent'=>5,'mix'=>'1:9:9']);
+    }
+
+    public function testPaintRoundsUpToWholeTins(): void
+    {
+        $run = fn(float $area, array $extra=[]): array => $this->service->calculate('finishes_quantity_calculator', ['mode'=>'paint','surfaceAreaM2'=>$area,'coats'=>1,'coverageM2PerLitre'=>1,'wastePercent'=>0]+$extra)['results'];
+        $r = $run(27); self::assertSame('1 × 20 L + 1 × 5 L + 2 × 1 L', $r['tinsToOrder']); self::assertSame(27.0, $r['litresOrdered']);
+        $r = $run(4.2); self::assertSame('1 × 5 L', $r['tinsToOrder']); self::assertSame(0.8, $r['spareLitres']);
+        $r = $run(19.5); self::assertSame('1 × 20 L', $r['tinsToOrder']);
+        $r = $run(9, ['tinSizesL'=>'4, 1']); self::assertSame('2 × 4 L + 1 × 1 L', $r['tinsToOrder']); self::assertSame(3, $r['tinCount']);
+        $r = $run(9, ['tinSizesL'=>[5]]); self::assertSame('2 × 5 L', $r['tinsToOrder']); self::assertSame(1.0, $r['spareLitres']);
+        $this->expectException(EngineeringCalculatorException::class);
+        $run(9, ['tinSizesL'=>'abc']);
     }
 
     /** @return iterable<string,array{string,array<string,mixed>}> */

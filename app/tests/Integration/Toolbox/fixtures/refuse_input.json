@@ -1,0 +1,25 @@
+{
+ "ruleVersionId": "a5ac118bfd68bdffd9471258431893c4",
+ "project": {
+  "projectName": "Refuse Court",
+  "reference": "REF-1",
+  "climateZone": 4,
+  "buildingType": "residential",
+  "storeys": 3,
+  "floorArea": 1800
+ },
+ "occupancyUse": "residential_dwelling",
+ "quantity": 1,
+ "collectionIntervalDays": 1,
+ "contingencyPercent": 0,
+ "binType": "standard_1100l",
+ "proposedStorageAreaM2": 1,
+ "facilities": {
+  "collectionVehicleAccess": true,
+  "washdownWater": true,
+  "drainage": true,
+  "ventilation": true,
+  "wasteSeparation": true
+ },
+ "assumptions": "Role check entry by bep"
+}

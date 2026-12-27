@@ -44,7 +44,13 @@ final class ModuleToolActionsTest extends MariaDbTestCase
         self::assertSame(1,(int)$this->pdo->query("SELECT COUNT(*) FROM site_rfi_responses WHERE rfi_id=UNHEX('$rfiId')")->fetchColumn());
 
         $this->assertReason('rfi_not_found_or_closed',fn()=>$this->engine->run($o,$u,'owner','rfi_response',['rfiReference'=>'RFI-W1','responseReference'=>'RSP-2','response'=>'Again.','respondedOn'=>'2027-01-11'],$assign,false));
-        $this->assertReason('tool_project_assignment_required',fn()=>$this->engine->run($o,$u,'owner','rfi_generator',['reference'=>'RFI-W2','subject'=>'No project','discipline'=>'civil','question'=>'Q','requiredBy'=>'2027-01-15','details'=>'D'],['mode'=>'none'],false));
+        $before=(int)$this->pdo->query("SELECT COUNT(*) FROM site_rfis WHERE organisation_id=UNHEX('$o')")->fetchColumn();
+        $draft=$this->engine->run($o,$u,'owner','rfi_generator',['reference'=>'RFI-W2','subject'=>'No project','discipline'=>'civil','question'=>'Q','requiredBy'=>'2027-01-15','details'=>'D'],['mode'=>'none'],false);
+        self::assertSame('unassigned_draft',$draft['output']['savedTo']);self::assertNull($draft['output']['moduleRecord']);
+        self::assertSame($before,(int)$this->pdo->query("SELECT COUNT(*) FROM site_rfis WHERE organisation_id=UNHEX('$o')")->fetchColumn());
+        $assigned=$this->engine->assign($o,$u,$draft['id'],$assign);
+        self::assertSame('site_execution.rfi',$assigned['output']['moduleRecord']['module']);
+        self::assertSame($before+1,(int)$this->pdo->query("SELECT COUNT(*) FROM site_rfis WHERE organisation_id=UNHEX('$o')")->fetchColumn());
         $this->assertReason('invalid_tool_input',fn()=>$this->engine->run($o,$u,'owner','rfi_generator',['reference'=>'RFI-W3','subject'=>'Bad discipline','discipline'=>'plumbing','question'=>'Q','requiredBy'=>'2027-01-15','details'=>'D'],$assign,false));
         [$o2,$u2,$p2]=$this->tenant('wire-rfi-other');
         $this->assertReason('tool_assignment_project_not_found',fn()=>$this->engine->run($o,$u,'owner','rfi_generator',['reference'=>'RFI-W4','subject'=>'Other tenant project','discipline'=>'civil','question'=>'Q','requiredBy'=>'2027-01-15','details'=>'D'],['mode'=>'internal_project','projectId'=>$p2],false),true);

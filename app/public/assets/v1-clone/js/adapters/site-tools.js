@@ -4,6 +4,9 @@
   const unwrap=r=>r?.data??r;
   function create(context){
     function scope(){const s=context.getState();if(!s.ready||!s.session||!s.organisationId||!/^[a-f0-9]{32}$/i.test(s.selectedProjectId||''))throw Error('Select an authenticated project.');return {...s};}
+    function calcScope(){const s=context.getState();if(!s.ready||!s.session||!s.organisationId)throw Error('Sign in to save a calculation.');return {...s,selectedProjectId:/^[a-f0-9]{32}$/i.test(s.selectedProjectId||'')?s.selectedProjectId:null};}
+    const calcAssignment=s=>s.selectedProjectId?{mode:'internal_project',projectId:s.selectedProjectId}:{mode:'none'};
+    const calcMatches=(r,s)=>s.selectedProjectId?r.assignment?.projectId===s.selectedProjectId:!r.assignment?.projectId;
     const path=(s,name)=>'/projects/'+encodeURIComponent(s.selectedProjectId)+'/'+name;
     function rows(data,key,s){if(!Array.isArray(data?.[key]))throw Error('Invalid '+key+' response.');return data[key].filter(r=>r&&(!r.projectId||r.projectId===s.selectedProjectId)&&(!r.organisationId||r.organisationId===s.organisationId));}
     async function load(id){
@@ -23,24 +26,24 @@
       const record=rows(data,'inspections',s).find(r=>r.id===saved?.id);if(!record)throw Error('Inspection persistence not verified; refresh before retrying.');return record;
     }
     async function saveRational(values){
-      const s=scope();if(s.readOnly)throw Error('Read-only session.');
+      const s=calcScope();if(s.readOnly)throw Error('Read-only session.');
       const c=Number(values.coefficient),i=Number(values.intensity),area=Number(values.areaHa);
       if(![c,i,area].every(Number.isFinite)||c<=0||c>1||i<=0||area<=0)throw Error('Invalid rational-method input.');
-      const body={toolId:'rational_runoff_calculator',input:{catchmentAreaM2:area*10000,runoffCoefficient:c,rainfallIntensityMmPerHour:i},assignment:{mode:'internal_project',projectId:s.selectedProjectId},issueImmediately:false,issueReason:null};
+      const body={toolId:'rational_runoff_calculator',input:{catchmentAreaM2:area*10000,runoffCoefficient:c,rainfallIntensityMmPerHour:i},assignment:calcAssignment(s),issueImmediately:false,issueReason:null};
       const saved=unwrap(await context.write('/toolbox/runs',body,{readBackPath:'/toolbox/runs?limit=100'}));current(s);
       const history=unwrap(await context.read('/toolbox/runs?limit=100'));current(s);
-      const verified=Array.isArray(history)&&history.find(r=>r.id===saved?.id&&r.toolId===body.toolId&&r.assignment?.projectId===s.selectedProjectId&&r.status==='completed');
+      const verified=Array.isArray(history)&&history.find(r=>r.id===saved?.id&&r.toolId===body.toolId&&calcMatches(r,s)&&r.status==='completed');
       if(!verified)throw Error('Calculation persistence not verified; refresh history before retrying.');return verified;
     }
     // Cable sizing / voltage-drop tab persists as an advisory Toolbox run.
     async function saveVoltageDrop(values){
-      const s=scope();if(s.readOnly)throw Error('Read-only session.');
+      const s=calcScope();if(s.readOnly)throw Error('Read-only session.');
       const volt=Number(values.nominalVoltageV!=null?values.nominalVoltageV:400),amps=Number(values.currentA),route=Number(values.routeLengthM),resist=Number(values.resistanceOhmPerKm),react=Number(values.reactanceOhmPerKm!=null?values.reactanceOhmPerKm:0),pf=Number(values.powerFactor!=null?values.powerFactor:0.9),limit=Number(values.maximumDropPercent);
       if(![volt,amps,route,resist,limit].every(Number.isFinite)||volt<=0||amps<=0||route<=0||resist<=0||limit<=0||limit>100)throw Error('Invalid voltage-drop input.');
-      const body={toolId:'voltage_drop_calculator',input:{phase:values.phase||'three_phase',nominalVoltageV:volt,currentA:amps,routeLengthM:route,resistanceOhmPerKm:resist,reactanceOhmPerKm:react,powerFactor:pf,maximumDropPercent:limit},assignment:{mode:'internal_project',projectId:s.selectedProjectId},issueImmediately:false,issueReason:null};
+      const body={toolId:'voltage_drop_calculator',input:{phase:values.phase||'three_phase',nominalVoltageV:volt,currentA:amps,routeLengthM:route,resistanceOhmPerKm:resist,reactanceOhmPerKm:react,powerFactor:pf,maximumDropPercent:limit},assignment:calcAssignment(s),issueImmediately:false,issueReason:null};
       const saved=unwrap(await context.write('/toolbox/runs',body,{readBackPath:'/toolbox/runs?limit=100'}));current(s);
       const history=unwrap(await context.read('/toolbox/runs?limit=100'));current(s);
-      const verified=Array.isArray(history)&&history.find(r=>r.id===saved?.id&&r.toolId===body.toolId&&r.assignment?.projectId===s.selectedProjectId&&r.status==='completed');
+      const verified=Array.isArray(history)&&history.find(r=>r.id===saved?.id&&r.toolId===body.toolId&&calcMatches(r,s)&&r.status==='completed');
       if(!verified)throw Error('Calculation persistence not verified; refresh history before retrying.');return verified;
     }
     // --- Registered engineering / compliance calculators (ProductionToolRegistry).
@@ -49,11 +52,11 @@
     // hard boundary: calculators are controlled working records, never a certification.
     function num(v){const n=Number(v);return Number.isFinite(n)?n:NaN;}
     async function persistRun(toolId,input,outputKey){
-      const s=scope();if(s.readOnly)throw Error('Read-only session.');
-      const body={toolId,input,assignment:{mode:'internal_project',projectId:s.selectedProjectId},issueImmediately:false,issueReason:null};
+      const s=calcScope();if(s.readOnly)throw Error('Read-only session.');
+      const body={toolId,input,assignment:calcAssignment(s),issueImmediately:false,issueReason:null};
       const saved=unwrap(await context.write('/toolbox/runs',body,{readBackPath:'/toolbox/runs?limit=100'}));current(s);
       const history=unwrap(await context.read('/toolbox/runs?limit=100'));current(s);
-      const verified=Array.isArray(history)&&history.find(r=>r.id===saved?.id&&r.toolId===toolId&&r.assignment?.projectId===s.selectedProjectId&&r.status==='completed'&&r.output?.[outputKey]!=null&&r.output?.advisoryOnly===true);
+      const verified=Array.isArray(history)&&history.find(r=>r.id===saved?.id&&r.toolId===toolId&&calcMatches(r,s)&&r.status==='completed'&&r.output?.[outputKey]!=null&&r.output?.advisoryOnly===true);
       if(!verified)throw Error('Calculation persistence not verified; refresh history before retrying.');
       return verified;
     }
@@ -75,18 +78,20 @@
       const els=[].concat(values.elements||[]);const waste=num(values.wastePercent);
       if(!Number.isFinite(waste)||waste<0||waste>100||els.length===0||els.length>200)throw Error('Invalid concrete-quantity input.');
       const elements=els.map(e=>{const reference=String(e.reference||'').trim(),lengthM=num(e.lengthM),widthM=num(e.widthM),depthM=num(e.depthM),quantity=num(e.quantity);if(!reference||![lengthM,widthM,depthM,quantity].every(n=>Number.isFinite(n)&&n>0))throw Error('Invalid concrete element; each needs reference and positive lengthM/widthM/depthM/quantity.');return {reference,lengthM,widthM,depthM,quantity};});
-      return persistRun('concrete_quantity_calculator',{elements,wastePercent:waste},'results');
+      const input={elements,wastePercent:waste};if(values.mix&&values.mix!=='none'){input.mix=String(values.mix);if(input.mix==='custom'){input.cementParts=num(values.cementParts);input.sandParts=num(values.sandParts);input.stoneParts=num(values.stoneParts);}}
+      return persistRun('concrete_quantity_calculator',input,'results');
     }
     async function saveMasonryQuantity(values){
       const gross=num(values.grossWallAreaM2),openings=num(values.openingsAreaM2),length=num(values.unitLengthM),height=num(values.unitHeightM),waste=num(values.wastePercent);
       if(![gross,openings,length,height,waste].every(Number.isFinite)||gross<=0||openings<0||openings>=gross||length<=0||height<=0||waste<0||waste>100)throw Error('Invalid masonry-quantity input.');
-      return persistRun('masonry_quantity_calculator',{grossWallAreaM2:gross,openingsAreaM2:openings,unitLengthM:length,unitHeightM:height,wastePercent:waste},'results');
+      const input={grossWallAreaM2:gross,openingsAreaM2:openings,unitLengthM:length,unitHeightM:height,wastePercent:waste};if(values.jointMm!=null&&values.jointMm!==''){const joint=num(values.jointMm);if(!Number.isFinite(joint)||joint<0||joint>30)throw Error('Mortar joint must be 0 to 30 mm.');input.jointMm=joint;}
+      return persistRun('masonry_quantity_calculator',input,'results');
     }
     async function saveFinishesQuantity(values){
       const mode=['paint','tile'].includes(values.mode)?values.mode:null,area=num(values.surfaceAreaM2),waste=num(values.wastePercent);
       if(!mode||![area,waste].every(Number.isFinite)||area<=0||waste<0||waste>100)throw Error('Invalid finishes-quantity input.');
       const input={mode,surfaceAreaM2:area,wastePercent:waste};
-      if(mode==='paint'){const coats=num(values.coats),coverage=num(values.coverageM2PerLitre);if(!Number.isFinite(coats)||coats<=0||!Number.isFinite(coverage)||coverage<=0)throw Error('Paint mode requires positive coats and coverageM2PerLitre.');input.coats=coats;input.coverageM2PerLitre=coverage;}
+      if(mode==='paint'){const coats=num(values.coats),coverage=num(values.coverageM2PerLitre);if(!Number.isFinite(coats)||coats<=0||!Number.isFinite(coverage)||coverage<=0)throw Error('Paint mode requires positive coats and coverageM2PerLitre.');input.coats=coats;input.coverageM2PerLitre=coverage;if(values.tinSizesL)input.tinSizesL=values.tinSizesL;}
       else{const pack=num(values.packCoverageM2);if(!Number.isFinite(pack)||pack<=0)throw Error('Tile mode requires positive packCoverageM2.');input.packCoverageM2=pack;}
       return persistRun('finishes_quantity_calculator',input,'results');
     }

@@ -36,7 +36,12 @@ final readonly class TrustController
 
     public function reviewQueue(Request$request):Response
     {
-        $scope=$this->scope($request);return$scope instanceof Response?$scope:Response::success($this->service->reviewQueue($scope[0],$scope[1]));
+        $scope=$this->scope($request);if($scope instanceof Response)return$scope;
+        try { return Response::success($this->service->reviewQueue($scope[0],$scope[1])); }
+        catch (TrustException $exception) {
+            // Review is a platform trust_verifier task (ARC-3): a tenant owner without that role is refused, not a server error.
+            return Response::error($exception->reason==='membership_not_found'?404:403, $exception->reason, 'Only a platform trust verifier can open the review queue.');
+        }
     }
 
     public function submit(Request $request): Response

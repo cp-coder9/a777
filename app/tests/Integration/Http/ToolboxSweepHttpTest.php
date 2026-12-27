@@ -114,14 +114,17 @@ final class ToolboxSweepHttpTest extends MariaDbTestCase
         'catalogue_manager' => 'supplier_profile_not_found',
         'quote_response' => 'supplier_profile_not_found',
         'delivery_note' => 'delivery_po_not_found',
-        'freelancer_timesheet' => 'freelancer_engagement_not_found',
-        'deliverable_submission' => 'freelancer_engagement_not_found',
+        'freelancer_timesheet' => 'freelancer_engagement_not_linked_to_project', // sweep runs inside a project: only an engagement linked to it may be used
+        'deliverable_submission' => 'freelancer_engagement_not_linked_to_project',
     ];
 
     private function sample(string $field, string $type): mixed
     {
         // rfi_response answers a real open RFI; rfi_generator runs earlier in the sweep with reference 'Synthetic reference'.
         if ($field === 'rfiReference') return 'Synthetic reference';
+        // Masonry refuses a brick or block over 1 m: use a real 222 x 73 mm brick.
+        if ($field === 'unitLengthM') return 0.222;
+        if ($field === 'unitHeightM') return 0.073;
         if ($type === 'enum') return match ($field) { 'discipline' => 'architectural', 'priority' => 'medium', default => null };
         return match ($type) {
             'string' => 'Synthetic '.$field,

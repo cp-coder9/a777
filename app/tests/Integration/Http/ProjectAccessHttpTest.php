@@ -91,7 +91,10 @@ final class ProjectAccessHttpTest extends MariaDbTestCase
         $review = ['decision'=>'manually_reviewed','note'=>'Synthetic register lookup.','humanConfirmed'=>true];
         self::assertSame(403, $kernel->handle($this->post('/api/v1/verifications/'.$verificationId.'/review', $h['owner'], $review))->status());
         self::assertSame(403, $kernel->handle($this->post('/api/v1/verifications/'.$verificationId.'/review', $h['admin'], $review))->status());
-        self::assertSame([], $kernel->handle(Request::json('GET', '/api/v1/verification-review-queue', $h['owner']))->json()['data'] ?? []);
+        // A tenant owner without the platform trust_verifier role is refused the queue with 403, never a 500.
+        $ownerQueue = $kernel->handle(Request::json('GET', '/api/v1/verification-review-queue', $h['owner']));
+        self::assertSame(403, $ownerQueue->status(), $ownerQueue->body());
+        self::assertSame('review_permission_denied', $ownerQueue->json()['error']['code']);
         $reviewed = $kernel->handle($this->post('/api/v1/verifications/'.$verificationId.'/review', $hv, $review));
         self::assertSame(200, $reviewed->status(), $reviewed->body());
 

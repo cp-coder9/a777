@@ -35,6 +35,7 @@ final readonly class JobTicketMarketplaceRoutes
         $router->get('/api/v1/freelancer-engagements/{engagementId}',$read($this->controller->engagement(...)));
         $router->post('/api/v1/freelancer-engagements/{engagementId}/timesheets',$write($this->controller->timesheet(...)));
         $router->post('/api/v1/freelancer-engagements/{engagementId}/timesheets/{timesheetId}/review',$govern($this->controller->reviewTimesheet(...)));
+        $router->post('/api/v1/freelancer-engagements/{engagementId}/project',$govern($this->controller->linkProject(...)));
         $router->post('/api/v1/freelancer-engagements/{engagementId}/claims',$write($this->controller->claim(...)));
         $router->post('/api/v1/freelancer-engagements/{engagementId}/claims/{claimId}/review',$govern($this->controller->reviewClaim(...)));
         $router->post('/api/v1/freelancer-engagements/{engagementId}/claims/{claimId}/payment-evidence',$govern($this->controller->paymentEvidence(...)));

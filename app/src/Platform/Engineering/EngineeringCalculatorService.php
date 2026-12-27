@@ -94,31 +94,85 @@ final class EngineeringCalculatorService
     }
 
     /** @param array<string,mixed> $input @return array<string,mixed> */
+    private const CONCRETE_MIXES=[
+        '1:3:6'=>['label'=>'1:3:6 nominal mix (indicative 10 MPa, blinding and mass fill)','parts'=>[1.0,3.0,6.0]],
+        '1:2:4'=>['label'=>'1:2:4 nominal mix (indicative 15 MPa, light foundations and surface beds)','parts'=>[1.0,2.0,4.0]],
+        '1:1.5:3'=>['label'=>'1:1.5:3 nominal mix (indicative 20 MPa, general structural)','parts'=>[1.0,1.5,3.0]],
+        '1:1:2'=>['label'=>'1:1:2 nominal mix (indicative 25 MPa)','parts'=>[1.0,1.0,2.0]],
+    ];
+    private const CEMENT_BULK_DENSITY_KG_M3=1440.0;
+    private const CEMENT_BAG_KG=50.0;
+
+    /** @param array<string,mixed> $input @return array<string,mixed> */
     private function concrete(array $input): array
     {
         $elements=$input['elements']??null;if(!is_array($elements)||$elements===[]||count($elements)>200)throw new EngineeringCalculatorException('engineering_input_invalid');
         $rows=[];$net=0.0;foreach($elements as$element){if(!is_array($element))throw new EngineeringCalculatorException('engineering_input_invalid');$reference=$this->text($element,'reference');$volume=$this->positive($element,'lengthM')*$this->positive($element,'widthM')*$this->positive($element,'depthM')*$this->positive($element,'quantity');$net+=$volume;$rows[]=['reference'=>$reference,'volumeM3'=>$this->round($volume,4)];}
         $waste=$this->percentage($input,'wastePercent');$order=$net*(1+$waste/100);
-        return $this->definition('rectangular-volume-v1','quantity_estimate','construction','Geometric volume from user-entered rectangular dimensions; no mix design or supplier allowance table is embedded.',['Elements are rectangular and dimensions are in metres.','Waste allowance is user-entered.','Excavation tolerance, overbreak, reinforcement displacement, construction joints and pump losses are excluded.'],['elements'=>$rows,'netVolumeM3'=>$this->round($net,4),'wasteVolumeM3'=>$this->round($order-$net,4),'orderVolumeM3'=>$this->round($order,4)],[],'Verify geometry against current coordinated drawings and agree ordering allowance with the contractor and supplier.','quantity_surveyor_or_responsible_contractor');
+        $results=['elements'=>$rows,'netVolumeM3'=>$this->round($net,4),'wastePercent'=>$waste,'wasteVolumeM3'=>$this->round($order-$net,4),'orderVolumeM3'=>$this->round($order,4)];
+        $assumptions=['Elements are rectangular and dimensions are in metres.','Waste allowance is user-entered.','Excavation tolerance, overbreak, reinforcement displacement, construction joints and pump losses are excluded.'];
+        $mix=$input['mix']??null;$formula='rectangular-volume-v1';$source='Geometric volume from user-entered rectangular dimensions; no mix design or supplier allowance table is embedded.';
+        if($mix!==null&&$mix!=='none'&&$mix!==''){
+            if(!is_string($mix))throw new EngineeringCalculatorException('engineering_input_invalid');
+            if($mix==='custom'){$parts=[$this->positive($input,'cementParts'),$this->positive($input,'sandParts'),$this->positive($input,'stoneParts')];$label=sprintf('Custom %s:%s:%s volumetric mix',$this->trimNumber($parts[0]),$this->trimNumber($parts[1]),$this->trimNumber($parts[2]));}
+            elseif(isset(self::CONCRETE_MIXES[$mix])){$parts=self::CONCRETE_MIXES[$mix]['parts'];$label=self::CONCRETE_MIXES[$mix]['label'];}
+            else throw new EngineeringCalculatorException('engineering_input_invalid');
+            $dry=array_key_exists('dryVolumeFactor',$input)?$this->positive($input,'dryVolumeFactor'):1.54;if($dry<1.0||$dry>2.0)throw new EngineeringCalculatorException('engineering_input_invalid');
+            $sum=array_sum($parts);$dryVolume=$order*$dry;$cementM3=$dryVolume*$parts[0]/$sum;$cementKg=$cementM3*self::CEMENT_BULK_DENSITY_KG_M3;$bagsExact=$cementKg/self::CEMENT_BAG_KG;
+            $results['mix']=['id'=>$mix,'label'=>$label,'ratio'=>implode(':',array_map(fn(float$p):string=>$this->trimNumber($p),$parts)),'dryVolumeFactor'=>$dry,'dryVolumeM3'=>$this->round($dryVolume,3)];
+            $results['materials']=['cementKg'=>$this->round($cementKg,1),'cementBags50kg'=>(int)ceil($bagsExact-1e-9),'cementBagsExact'=>$this->round($bagsExact,2),'sandM3'=>$this->round($dryVolume*$parts[1]/$sum,3),'stoneM3'=>$this->round($dryVolume*$parts[2]/$sum,3)];
+            $formula='rectangular-volume-mix-v2';$source='Geometric volume plus dry-volume method: order volume × dry volume factor, split by the volumetric mix ratio; cement at 1440 kg/m³ loose bulk density in 50 kg bags.';
+            $assumptions[]='Materials are calculated on the order volume (including waste) using the dry volume factor '.$this->trimNumber($dry).'.';
+            $assumptions[]='Nominal mix strengths are indicative only. Structural concrete strength must come from an approved mix design or ready-mix supplier, not from this ratio.';
+        }
+        return $this->definition($formula,'quantity_estimate','construction',$source,$assumptions,$results,[],'Verify geometry against current coordinated drawings and agree mix, ordering allowance and batching with the contractor and supplier.','quantity_surveyor_or_responsible_contractor');
     }
 
     /** @param array<string,mixed> $input @return array<string,mixed> */
     private function masonry(array $input): array
     {
-        $gross=$this->positive($input,'grossWallAreaM2');$openings=$this->nonNegative($input,'openingsAreaM2');$length=$this->positive($input,'unitLengthM');$height=$this->positive($input,'unitHeightM');$waste=$this->percentage($input,'wastePercent');
-        if($openings>=$gross)throw new EngineeringCalculatorException('engineering_input_invalid');$net=$gross-$openings;$raw=$net/($length*$height);$order=(int)ceil($raw*(1+$waste/100));
-        return $this->definition('masonry-face-area-v1','quantity_estimate','construction','Net wall face area divided by user-entered nominal unit face area; no proprietary product coverage is embedded.',['Unit dimensions include the intended nominal joint module.','Returns, piers, cuts, bonds, lintels and breakage are represented only by the user-entered waste allowance.'],['netWallAreaM2'=>$this->round($net),'netUnits'=>$this->round($raw,2),'unitsToOrder'=>$order],[],'Verify unit module, bond, wall thickness, openings and current drawings before procurement.','quantity_surveyor_or_responsible_contractor');
+        $gross=$this->positive($input,'grossWallAreaM2');$openings=$this->nonNegative($input,'openingsAreaM2');$length=$this->positive($input,'unitLengthM');$height=$this->positive($input,'unitHeightM');
+        $waste=array_key_exists('wastePercent',$input)?$this->percentage($input,'wastePercent'):5.0;
+        $joint=array_key_exists('jointMm',$input)?$this->nonNegative($input,'jointMm'):10.0;if($joint>30)throw new EngineeringCalculatorException('engineering_input_invalid');
+        if($length>1.0||$height>1.0)throw new EngineeringCalculatorException('engineering_input_invalid');
+        if($openings>=$gross)throw new EngineeringCalculatorException('engineering_input_invalid');
+        $net=$gross-$openings;$moduleLength=$length+$joint/1000;$moduleHeight=$height+$joint/1000;$perM2=1/($moduleLength*$moduleHeight);$raw=$net*$perM2;$order=(int)ceil($raw*(1+$waste/100)-1e-9);
+        return $this->definition('masonry-face-area-v2','quantity_estimate','construction','Net wall face area divided by the unit face area plus the mortar joint (unit length + joint) × (unit height + joint); no proprietary product coverage is embedded.',['Unit length and height are the actual unit face size, without the joint. The mortar joint is added to each.','Joint thickness defaults to 10 mm and can be changed.','Quantity is for a single-leaf wall face (half-brick). Multiply for double-leaf walls.','Returns, piers, cuts, bonds, lintels and breakage are represented only by the waste allowance.'],['netWallAreaM2'=>$this->round($net),'jointMm'=>$joint,'moduleSizeMm'=>$this->trimNumber(round($moduleLength*1000,1)).' × '.$this->trimNumber(round($moduleHeight*1000,1)),'unitsPerM2'=>$this->round($perM2,2),'netUnits'=>$this->round($raw,2),'wastePercent'=>$waste,'unitsToOrder'=>$order],[],'Verify unit size, joint, bond, wall thickness, openings and current drawings before procurement.','quantity_surveyor_or_responsible_contractor');
     }
 
     /** @param array<string,mixed> $input @return array<string,mixed> */
     private function finishes(array $input): array
     {
         $mode=$input['mode']??null;if(!in_array($mode,['paint','tile'],true))throw new EngineeringCalculatorException('engineering_input_invalid');$area=$this->positive($input,'surfaceAreaM2');$waste=$this->percentage($input,'wastePercent');
-        if($mode==='paint'){$coats=$this->positive($input,'coats');$coverage=$this->positive($input,'coverageM2PerLitre');$net=$area*$coats/$coverage;$unit='litres';$basis='surface area × coats ÷ user-entered coverage';}
-        else{$packCoverage=$this->positive($input,'packCoverageM2');$net=$area/$packCoverage;$unit='packs';$basis='surface area ÷ user-entered pack coverage';}
-        $order=$net*(1+$waste/100);if($mode==='tile')$order=ceil($order);
-        return $this->definition('finishes-coverage-v1','quantity_estimate','construction','First-principles coverage arithmetic using user-entered product coverage; no manufacturer performance claim is embedded.',['Substrate, preparation, pattern, cuts and product-specific application rates must be checked.','Waste allowance is user-entered.'],['mode'=>$mode,'basis'=>$basis,'netQuantity'=>$this->round($net,4),'quantityToOrder'=>$this->round($order,4),'unit'=>$unit],[],'Confirm current surface schedule, product data sheet, pack size and installer allowance before procurement.','quantity_surveyor_or_responsible_contractor');
+        if($mode==='tile'){$packCoverage=$this->positive($input,'packCoverageM2');$net=$area/$packCoverage;$order=ceil($net*(1+$waste/100)-1e-9);
+            return $this->definition('finishes-coverage-v1','quantity_estimate','construction','First-principles coverage arithmetic using user-entered product coverage; no manufacturer performance claim is embedded.',['Substrate, preparation, pattern, cuts and product-specific application rates must be checked.','Waste allowance is user-entered.'],['mode'=>'tile','basis'=>'surface area ÷ user-entered pack coverage','netQuantity'=>$this->round($net,4),'quantityToOrder'=>$this->round($order,4),'unit'=>'packs'],[],'Confirm current surface schedule, product data sheet, pack size and installer allowance before procurement.','quantity_surveyor_or_responsible_contractor');}
+        $coats=$this->positive($input,'coats');$coverage=$this->positive($input,'coverageM2PerLitre');$net=$area*$coats/$coverage;$needed=$net*(1+$waste/100);
+        $sizes=$this->tinSizes($input['tinSizesL']??null);$plan=$this->tinPlan($needed,$sizes);
+        $tins=[];foreach($plan['counts'] as$size=>$count)if($count>0)$tins[]=['sizeL'=>$size,'count'=>$count];
+        $summary=implode(' + ',array_map(fn(array$t):string=>$t['count'].' × '.$this->trimNumber($t['sizeL']).' L',$tins));
+        return $this->definition('finishes-coverage-tins-v2','quantity_estimate','construction','Surface area × coats ÷ coverage, plus waste, rounded up to whole tins of the listed sizes with the least spare paint, then the fewest tins.',['Substrate, preparation, primer and product-specific spread rates must be checked on the product data sheet.','Waste allowance is user-entered.','Tin sizes default to 20 L, 5 L and 1 L and can be changed.'],['mode'=>'paint','basis'=>'surface area × coats ÷ coverage','surfaceAreaM2'=>$this->round($area),'coats'=>$coats,'coverageM2PerLitre'=>$coverage,'netLitres'=>$this->round($net,2),'wastePercent'=>$waste,'litresNeeded'=>$this->round($needed,2),'tins'=>$tins,'tinsToOrder'=>$summary,'tinCount'=>array_sum($plan['counts']),'litresOrdered'=>$this->round($plan['total'],2),'spareLitres'=>$this->round($plan['total']-$needed,2),'netQuantity'=>$this->round($net,4),'quantityToOrder'=>$this->round($plan['total'],4),'unit'=>'litres'],[],'Confirm current surface schedule, product data sheet, tin sizes and applicator allowance before procurement.','quantity_surveyor_or_responsible_contractor');
     }
+
+    /** @return list<float> */
+    private function tinSizes(mixed $raw): array
+    {
+        if($raw===null||$raw==='')return[20.0,5.0,1.0];
+        $items=is_array($raw)?$raw:(is_string($raw)?preg_split('/[\s,;]+/',trim($raw)):null);if(!is_array($items))throw new EngineeringCalculatorException('engineering_input_invalid');
+        $sizes=[];foreach($items as$item){$item=is_string($item)?trim(preg_replace('/\s*l\z/i','',trim($item))??''):$item;if($item==='')continue;if(!is_int($item)&&!is_float($item)&&!(is_string($item)&&is_numeric($item)))throw new EngineeringCalculatorException('engineering_input_invalid');$v=round((float)$item,1);if($v<0.1||$v>100)throw new EngineeringCalculatorException('engineering_input_invalid');$sizes[]=$v;}
+        $sizes=array_values(array_unique($sizes,SORT_REGULAR));rsort($sizes);if($sizes===[]||count($sizes)>6)throw new EngineeringCalculatorException('engineering_input_invalid');return$sizes;
+    }
+
+    /** Least total volume that covers the need, then fewest tins. Works in 0.1 L units. @param list<float> $sizes @return array{counts:array<string,int>,total:float} */
+    private function tinPlan(float $needed,array $sizes): array
+    {
+        $units=array_map(fn(float$s):int=>(int)round($s*10),$sizes);$target=(int)ceil(round($needed*10,6));if($target>200000)throw new EngineeringCalculatorException('engineering_input_invalid');$limit=$target+max($units);
+        $best=array_fill(0,$limit+1,PHP_INT_MAX);$from=array_fill(0,$limit+1,-1);$best[0]=0;
+        for($t=1;$t<=$limit;$t++)foreach($units as$i=>$u)if($u<=$t&&$best[$t-$u]!==PHP_INT_MAX&&$best[$t-$u]+1<$best[$t]){$best[$t]=$best[$t-$u]+1;$from[$t]=$i;}
+        for($t=max($target,1);$t<=$limit;$t++)if($best[$t]!==PHP_INT_MAX){$counts=[];foreach($sizes as$s)$counts[(string)$s]=0;$x=$t;while($x>0){$i=$from[$x];$counts[(string)$sizes[$i]]++;$x-=$units[$i];}return['counts'=>$counts,'total'=>$t/10];}
+        throw new EngineeringCalculatorException('engineering_input_invalid');
+    }
+
+    private function trimNumber(float $value): string{return rtrim(rtrim(number_format($value,3,'.',''),'0'),'.');}
 
     /** @param array<string,mixed> $input @return array<string,mixed> */
     private function rateBuildUp(array $input): array

@@ -162,6 +162,45 @@ final readonly class JobTicketMarketplaceService
     }
 
     /** @return array<string,mixed> */
+    /**
+     * Link an active marketplace engagement to a project, or clear the link.
+     * Only the supervising professional (or the engagement holder) may do it,
+     * they must be on the project team (or own the project), and the freelancer
+     * must already be an active member of that project's team.
+     * @return array<string,mixed>
+     */
+    public function linkEngagementProject(string$organisationId,string$userId,string$role,string$engagementId,?string$projectId):array
+    {
+        $this->assertMember($organisationId,$userId,$role,['owner','admin','member']);
+        if($projectId!==null)$projectId=$this->id($projectId,'freelancer_engagement_project_invalid');
+        return$this->transaction(function()use($organisationId,$userId,$engagementId,$projectId):array{
+            $engagement=$this->engagementRow($engagementId,true);$this->assertExecutionReviewer($engagement,$organisationId,$userId);
+            if($engagement['status']!=='active')throw new JobTicketMarketplaceException('freelancer_engagement_not_active');
+            $before=$engagement['project_id']!==null&&$engagement['project_id']!==''?$engagement['project_id']:null;
+            $projectName=null;
+            if($projectId!==null){
+                $p=$this->pdo->prepare('SELECT LOWER(HEX(organisation_id)) organisation_id,project_name name FROM projects WHERE id=UNHEX(:id)');$p->execute(['id'=>$projectId]);$project=$p->fetch();
+                if(!is_array($project))throw new JobTicketMarketplaceException('freelancer_engagement_project_invalid');
+                $team=$this->pdo->prepare("SELECT COUNT(*) FROM project_team_members WHERE project_id=UNHEX(:project) AND user_id=UNHEX(:user) AND status='active'");
+                $team->execute(['project'=>$projectId,'user'=>$userId]);$callerOnTeam=(int)$team->fetchColumn()>0;
+                if(!$callerOnTeam&&$project['organisation_id']!==$organisationId)throw new JobTicketMarketplaceException('freelancer_engagement_project_access_denied');
+                $profile=$this->freelancerProfileRow($engagement['freelancer_profile_id'],false);
+                $team->execute(['project'=>$projectId,'user'=>$profile['user_id']]);if((int)$team->fetchColumn()===0)throw new JobTicketMarketplaceException('freelancer_not_on_project_team');
+                $projectName=is_string($project['name']??null)?$project['name']:null;
+            }
+            if($before===$projectId)return$this->engagementSummary($engagementId);
+            $this->pdo->prepare('UPDATE freelancer_engagements SET project_id='.($projectId===null?'NULL':'UNHEX(:project)').',version=version+1 WHERE id=UNHEX(:id)')->execute($projectId===null?['id'=>$engagementId]:['project'=>$projectId,'id'=>$engagementId]);
+            (new AuditService($this->pdo))->append($engagement['organisation_id'],$userId,$projectId===null?'freelancer.engagement_project_unlinked':'freelancer.engagement_project_linked','freelancer_engagement',$engagementId,['previousProjectId'=>$before,'projectId'=>$projectId,'projectName'=>$projectName,'linkedByOrganisationId'=>$organisationId]);
+            return$this->engagementSummary($engagementId);
+        });
+    }
+
+    /** @return array<string,mixed> */
+    private function engagementSummary(string$engagementId):array
+    {
+        $e=$this->engagementRow($engagementId,false);return['id'=>$e['id'],'projectId'=>$e['project_id']!==''?$e['project_id']:null,'status'=>$e['status'],'version'=>(int)$e['version']];
+    }
+
     public function reviewTimesheet(string$organisationId,string$userId,string$role,string$engagementId,string$timesheetId,string$decision,string$reason):array
     {
         $this->assertMember($organisationId,$userId,$role,['owner','admin','member']);if(!in_array($decision,['approved','rejected'],true))throw new JobTicketMarketplaceException('freelancer_timesheet_decision_invalid');$reason=$this->text($reason,1000,'freelancer_timesheet_review_reason_required');return$this->transaction(function()use($organisationId,$userId,$engagementId,$timesheetId,$decision,$reason):array{$engagement=$this->engagementRow($engagementId,true);$this->assertExecutionReviewer($engagement,$organisationId,$userId);$statement=$this->pdo->prepare("SELECT status FROM freelancer_timesheets WHERE id=UNHEX(:id) AND engagement_id=UNHEX(:engagement) FOR UPDATE");$statement->execute(['id'=>$this->id($timesheetId,'freelancer_timesheet_not_found'),'engagement'=>$engagementId]);$status=$statement->fetchColumn();if($status!=='submitted')throw new JobTicketMarketplaceException('freelancer_timesheet_not_actionable');$this->pdo->prepare('UPDATE freelancer_timesheets SET status=:decision,reviewed_by=UNHEX(:user),review_reason=:reason,reviewed_at=UTC_TIMESTAMP(6) WHERE id=UNHEX(:id)')->execute(['decision'=>$decision,'user'=>$userId,'reason'=>$reason,'id'=>$timesheetId]);(new AuditService($this->pdo))->append($engagement['organisation_id'],$userId,'freelancer.timesheet_'.$decision,'freelancer_timesheet',$timesheetId,['engagementId'=>$engagementId,'reason'=>$reason]);return$this->timesheet($timesheetId);});

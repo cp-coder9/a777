@@ -80,7 +80,7 @@ final class ModuleToolActionsRound7Test extends MariaDbTestCase
         self::assertSame(['Family home','draft',$p],[$row['title'],$row['status'],$row['p']]);
         $answers=json_decode($row['answers'],true);self::assertSame('defined',$answers['budgetBand']);self::assertStringContainsString('Sloping site',$answers['goal']);
         self::assertSame(1,(int)$this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE action='guided_brief.created' AND subject_id=UNHEX('$id')")->fetchColumn());
-        $this->assertReason('tool_project_assignment_required',fn()=>$this->engine->run($o,$u,'owner','brief_wizard',['briefTitle'=>'No project','outcomes'=>'x','siteConstraints'=>'x','budget'=>1,'timeline'=>'x'],['mode'=>'none'],false));
+        $d=$this->engine->run($o,$u,'owner','brief_wizard',['briefTitle'=>'No project','outcomes'=>'x','siteConstraints'=>'x','budget'=>1,'timeline'=>'x'],['mode'=>'none'],false);self::assertSame('unassigned_draft',$d['output']['savedTo']);self::assertNull($d['output']['moduleRecord']);
     }
 
     public function testPaymentToolsRejectWithoutRealCommercialRecords(): void

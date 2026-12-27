@@ -44,7 +44,7 @@ final class ModuleToolActionsRound8RegistersTest extends MariaDbTestCase
         self::assertSame(1,$this->rows($o,'plant_register'));self::assertSame(1,$this->audits($o,'plant_register'));
         self::assertSame('360000',(string)$this->pdo->query("SELECT JSON_EXTRACT(payload,'$.dailyCostCents') FROM module_records WHERE module_key='plant_register' AND organisation_id=UNHEX('$o')")->fetchColumn());
         $this->assertReason('plant_asset_already_on_site',fn()=>$this->engine->run($o,$u,'owner','plant_register',$plant,$a,false));
-        $this->assertReason('tool_project_assignment_required',fn()=>$this->engine->run($o,$u,'owner','plant_register',$plant,['mode'=>'none'],false));
+        $d=$this->engine->run($o,$u,'owner','plant_register',$plant,['mode'=>'none'],false);self::assertSame('unassigned_draft',$d['output']['savedTo']);self::assertSame(1,$this->rows($o,'plant_register'));
         $v=$this->member($o,'r8-viewer','viewer');
         $this->assertReason('tool_write_forbidden',fn()=>$this->engine->run($o,$v,'viewer','plant_register',['assetReference'=>'EXC-02']+$plant,$a,false),true);
         [$o2]=$this->tenant('r8-other');
@@ -61,8 +61,9 @@ final class ModuleToolActionsRound8RegistersTest extends MariaDbTestCase
         self::assertSame('115500000',(string)$this->pdo->query("SELECT JSON_EXTRACT(payload,'$.bidCents') FROM module_records WHERE module_key='tender_bids' AND organisation_id=UNHEX('$o')")->fetchColumn());
         $this->assertReason('tender_bid_already_exists',fn()=>$this->engine->run($o,$u,'owner','tender_bid_bench',$bid,$a,false));
 
-        $this->engine->run($o,$u,'owner','soft_cost_estimator',['constructionValue'=>1000000,'professionalPercent'=>10,'municipalCosts'=>50000,'contingencyPercent'=>5],$a,false);
-        self::assertSame('20750000',(string)$this->pdo->query("SELECT JSON_EXTRACT(payload,'$.totalSoftCents') FROM module_records WHERE module_key='cost_estimates' AND organisation_id=UNHEX('$o')")->fetchColumn());
+        $sc=$this->engine->run($o,$u,'owner','soft_cost_estimator',['constructionValue'=>1000000,'professionalPercent'=>10,'municipalCosts'=>50000,'contingencyPercent'=>5],$a,false);
+        self::assertSame(15750000,$sc['output']['totalCents']);
+        self::assertSame('15750000',(string)$this->pdo->query("SELECT JSON_EXTRACT(payload,'$.totalSoftCents') FROM module_records WHERE module_key='cost_estimates' AND organisation_id=UNHEX('$o')")->fetchColumn());
 
         $cmp=['proposalAName'=>'Studio A','proposalAFee'=>120000,'proposalAScope'=>'Stages 1-6','proposalBName'=>'Studio B','proposalBFee'=>95000,'proposalBScope'=>'Stages 1-4'];
         $this->engine->run($o,$u,'owner','proposal_comparison',$cmp,$a,false);

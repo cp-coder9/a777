@@ -14,7 +14,6 @@ use Throwable;
 final readonly class VerificationService
 {
     private const KINDS = ['professional_registration'];
-    private const PROFESSIONAL_BODIES = ['SACAP','ECSA','SACQSP','SACLAP','SACPCMP'];
     private const SUBMISSION_GRADES = ['self_declared','document_uploaded'];
     private const REVIEW_DECISIONS = ['manually_reviewed','externally_verified','rejected'];
     private AuditService $audit;
@@ -69,7 +68,9 @@ final readonly class VerificationService
         if ($retentionUntil < new DateTimeImmutable('today')) throw new TrustException('invalid_retention_date');
         $registrationBody = $this->nullableText($input, 'registrationBody', 120);
         $registrationNumber = $this->nullableText($input, 'registrationNumber', 120);
-        if ($registrationBody === null || !in_array(strtoupper($registrationBody), self::PROFESSIONAL_BODIES, true) || $registrationNumber === null) throw new TrustException('invalid_professional_registration');
+        $registrationBody = ProfessionalBodies::normalise($registrationBody);
+        $registrationNumber = ProfessionalBodies::normaliseNumber($registrationNumber);
+        if ($registrationBody === null || $registrationNumber === null) throw new TrustException('invalid_professional_registration');
         $expiresOn = $this->date($input['expiresOn'] ?? null, true);
         $evidenceFileId = $this->optionalIdentifier($input['evidenceFileId'] ?? null);
         if ($grade === 'document_uploaded' && $evidenceFileId === null) throw new TrustException('document_evidence_required');
