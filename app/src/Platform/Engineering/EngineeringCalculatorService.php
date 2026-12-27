@@ -38,7 +38,70 @@ final class EngineeringCalculatorService
             'advisoryOnly' => true,
             'certifiesCompliance' => false,
             'limitations' => 'A calculator result is a controlled working record only. It does not certify compliance, select a design solution, or replace project-specific review by the responsible competent professional.',
-        ];
+        ] + $this->document($calculatorId, $input, $calculation);
+    }
+
+    /**
+     * The calculation sheet the user reads and prints: inputs, working, results and the verdict.
+     * @param array<string,mixed> $input @param array<string,mixed> $c @return array<string,mixed>
+     */
+    private function document(string $id, array $input, array $c): array
+    {
+        $r = $c['results']; $f = static fn(float|int $v, int $d = 2): string => number_format((float)$v, $d, '.', ' ');
+        $v = static fn(string $k): float => (float)$input[$k];
+        $flags = $c['riskFlags'] === [] ? [] : [['heading' => 'Flags', 'head' => ['No.', 'Flag'], 'rows' => array_map(static fn($x, $i) => [(string)($i + 1), $x], $c['riskFlags'], array_keys($c['riskFlags']))]];
+        $tail = array_merge($flags, [['heading' => 'Assumptions', 'head' => ['No.', 'Assumption'], 'rows' => array_map(static fn($x, $i) => [(string)($i + 1), $x], $c['assumptions'], array_keys($c['assumptions']))], ['heading' => 'Next step', 'text' => $c['nextAction']]]);
+        switch ($id) {
+            case 'beam_quick_check':
+                $ok = $r['screeningOutcome'] === 'within_user_limits';
+                return ['document' => ['type' => 'beam_check', 'title' => 'Beam quick check: simply supported, ' . $f($v('spanM')) . ' m span', 'headline' => ($ok ? 'PASSES' : 'FAILS') . ' your limits: stress ' . $f($r['stressUtilisation'] * 100, 1) . ' %, deflection ' . $f($r['deflectionUtilisation'] * 100, 1) . ' % utilised',
+                    'meta' => [['Span', $f($v('spanM')) . ' m'], ['Uniform load w', $f($v('udlKnPerM')) . ' kN/m'], ['Midspan point load P', $f($v('pointLoadKn')) . ' kN'], ['Elastic modulus E', $f($v('elasticModulusMpa'), 0) . ' MPa'], ['Second moment of area I', $f($v('inertiaMm4'), 0) . ' mm⁴'], ['Section modulus Z', $f($v('sectionModulusMm3'), 0) . ' mm³'], ['Allowable bending stress', $f($v('allowableStressMpa')) . ' MPa'], ['Deflection limit', 'span / ' . $f($v('deflectionLimitRatio'), 0)]],
+                    'sections' => array_merge([['heading' => 'Results', 'head' => ['Check', 'Working', 'Result', 'Limit', 'Utilisation'], 'rows' => [
+                        ['Maximum moment', 'M = wL²/8 + PL/4', $f($r['maximumMomentKnM']) . ' kNm', '', ''],
+                        ['Bending stress', 'σ = M / Z', $f($r['bendingStressMpa']) . ' MPa', $f($v('allowableStressMpa')) . ' MPa', $f($r['stressUtilisation'] * 100, 1) . ' %'],
+                        ['Midspan deflection', 'δ = 5wL⁴/384EI + PL³/48EI', $f($r['midspanDeflectionMm']) . ' mm', $f($r['deflectionLimitMm']) . ' mm', $f($r['deflectionUtilisation'] * 100, 1) . ' %']],
+                        'foot' => [['Verdict', '', $ok ? 'Within your limits' : 'Exceeds a limit', '', '']]]], $tail)]];
+            case 'voltage_drop_calculator':
+                $ok = $r['screeningOutcome'] === 'within_user_limit'; $three = ($input['phase'] ?? '') === 'three_phase';
+                return ['document' => ['type' => 'voltage_drop', 'title' => 'Voltage drop: ' . ($three ? 'three-phase' : 'single-phase') . ' ' . $f($v('currentA'), 0) . ' A over ' . $f($v('routeLengthM'), 0) . ' m', 'headline' => ($ok ? 'PASSES' : 'FAILS') . ': ' . $f($r['voltageDropV']) . ' V drop (' . $f($r['voltageDropPercent']) . ' %) against a ' . $f($v('maximumDropPercent')) . ' % limit',
+                    'meta' => [['Supply', ($three ? 'Three-phase' : 'Single-phase') . ', ' . $f($v('nominalVoltageV'), 0) . ' V'], ['Design current', $f($v('currentA')) . ' A'], ['Route length (one way)', $f($v('routeLengthM')) . ' m'], ['Conductor R', $f($v('resistanceOhmPerKm'), 3) . ' Ω/km'], ['Conductor X', $f($v('reactanceOhmPerKm'), 3) . ' Ω/km'], ['Power factor', $f($v('powerFactor'), 2)], ['Maximum drop allowed', $f($v('maximumDropPercent')) . ' %']],
+                    'sections' => array_merge([['heading' => 'Results', 'head' => ['Item', 'Working', 'Result'], 'rows' => [
+                        ['Voltage drop', ($three ? '√3' : '2') . ' × I × (R cosφ + X sinφ) × L', $f($r['voltageDropV']) . ' V'],
+                        ['Voltage drop %', 'drop / nominal × 100', $f($r['voltageDropPercent']) . ' %'],
+                        ['Voltage at the load', 'nominal − drop', $f($r['receivingVoltageV']) . ' V']],
+                        'foot' => [['Verdict', '', $ok ? 'Within the limit' : 'Exceeds the limit: use a bigger cable or shorten the run']]]], $tail)]];
+            case 'rational_runoff_calculator':
+                return ['document' => ['type' => 'runoff', 'title' => 'Stormwater peak flow (rational method)', 'headline' => 'Peak flow ' . $f($r['peakFlowLitresPerSecond']) . ' L/s (' . $f($r['peakFlowM3PerSecond'], 4) . ' m³/s)',
+                    'meta' => [['Catchment area', $f($v('catchmentAreaM2'), 0) . ' m² (' . $f($v('catchmentAreaM2') / 10000, 4) . ' ha)'], ['Runoff coefficient C', $f($v('runoffCoefficient'), 2)], ['Rainfall intensity i', $f($v('rainfallIntensityMmPerHour')) . ' mm/h']],
+                    'sections' => array_merge([['heading' => 'Results', 'head' => ['Item', 'Working', 'Result'], 'rows' => [
+                        ['Peak flow', 'Q = C × i × A / 3 600 (A in m², i in mm/h)', $f($r['peakFlowLitresPerSecond']) . ' L/s'],
+                        ['Peak flow', 'Q / 1 000', $f($r['peakFlowM3PerSecond'], 4) . ' m³/s'],
+                        ['Volume in 1 hour at peak', 'Q × 3 600', $f($r['peakFlowLitresPerSecond'] * 3.6, 1) . ' m³']]]], $tail)]];
+            case 'labour_productivity_calculator':
+                $weeks = $r['elapsedWorkingDays'] / 5;
+                return ['document' => ['type' => 'labour_productivity', 'title' => 'Labour programme: ' . $f($v('quantity')) . ' ' . $r['unit'], 'headline' => $f($r['elapsedWorkingDays']) . ' working days with ' . $f($v('parallelCrews'), 0) . ' crew' . ($v('parallelCrews') == 1.0 ? '' : 's') . ' (' . $f($weeks, 1) . ' five-day weeks)',
+                    'meta' => [['Quantity', $f($v('quantity')) . ' ' . $r['unit']], ['Output per crew per day', $f($v('productivityPerCrewDay')) . ' ' . $r['unit']], ['Crews working in parallel', $f($v('parallelCrews'), 0)], ['Hours per day', $f($v('hoursPerDay'), 1)]],
+                    'sections' => array_merge([['heading' => 'Results', 'head' => ['Item', 'Working', 'Result'], 'rows' => [
+                        ['Crew-days', 'quantity / output per crew-day', $f($r['crewDays'])],
+                        ['Working days on site', 'crew-days / crews', $f($r['elapsedWorkingDays'])],
+                        ['Working hours', 'days × hours per day', $f($r['elapsedWorkingHours'])],
+                        ['Five-day weeks', 'days / 5', $f($weeks, 1)]]]], $tail)]];
+            case 'tender_rate_build_up_calculator':
+                $q = $v('quantity'); $u = $r['unit']; $sub = $r['directCostPerUnit'] + $r['overheadsPerUnit']; $sub2 = $sub + $r['profitPerUnit'];
+                return ['document' => ['type' => 'rate_build_up', 'title' => 'Tender rate build-up per ' . $u, 'headline' => 'Rate R ' . $f($r['ratePerUnit']) . ' per ' . $u . ', total R ' . $f($r['total']) . ' for ' . $f($q) . ' ' . $u,
+                    'meta' => [['Quantity', $f($q) . ' ' . $u], ['Overheads', $f($v('overheadsPercent')) . ' % on direct cost'], ['Profit', $f($v('profitPercent')) . ' % on cost plus overheads'], ['Risk', $f($v('riskPercent')) . ' % on cost, overheads and profit']],
+                    'sections' => array_merge([['heading' => 'Build-up', 'head' => ['Item', 'Per ' . $u, 'For ' . $f($q) . ' ' . $u], 'rows' => [
+                        ['Materials', 'R ' . $f($v('materialsPerUnit')), 'R ' . $f($v('materialsPerUnit') * $q)],
+                        ['Labour', 'R ' . $f($v('labourPerUnit')), 'R ' . $f($v('labourPerUnit') * $q)],
+                        ['Plant', 'R ' . $f($v('plantPerUnit')), 'R ' . $f($v('plantPerUnit') * $q)],
+                        ['Subcontract', 'R ' . $f($v('subcontractPerUnit')), 'R ' . $f($v('subcontractPerUnit') * $q)],
+                        ['Direct cost', 'R ' . $f($r['directCostPerUnit']), 'R ' . $f($r['directCostPerUnit'] * $q)],
+                        ['Overheads ' . $f($v('overheadsPercent')) . ' %', 'R ' . $f($r['overheadsPerUnit']), 'R ' . $f($r['overheadsPerUnit'] * $q)],
+                        ['Profit ' . $f($v('profitPercent')) . ' %', 'R ' . $f($r['profitPerUnit']), 'R ' . $f($r['profitPerUnit'] * $q)],
+                        ['Risk ' . $f($v('riskPercent')) . ' %', 'R ' . $f($r['riskPerUnit']), 'R ' . $f($r['riskPerUnit'] * $q)]],
+                        'foot' => [['Tender rate (excl. VAT)', 'R ' . $f($r['ratePerUnit']), 'R ' . $f($r['total'])]]]], $tail)]];
+        }
+        return [];
     }
 
     /** @param array<string,mixed> $input @return array<string,mixed> */

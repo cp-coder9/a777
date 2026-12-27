@@ -92,7 +92,7 @@ final class ModuleRecordSchema
         'governance_reviews' => [
             'recordType' => 'governance_review', 'statuses' => ['open', 'closed'], 'initial' => 'open',
             'required' => ['title', 'detail'], 'decisionStatuses' => ['closed'],
-            'payloadFields' => ['scope', 'findings', 'reviewedOn', 'pendingVerifications', 'openAiGates', 'auditEvents30d', 'members'],
+            'payloadFields' => ['scope', 'findings', 'reviewedOn', 'pendingVerifications', 'openAiGates', 'auditEvents30d', 'members', 'projectId', 'teamMembersOnProject'],
         ],
         'payment_rate_configs' => [
             'recordType' => 'payment_rate_config', 'statuses' => ['proposed', 'approved', 'superseded'], 'initial' => 'proposed',
