@@ -44,6 +44,51 @@ final readonly class ModuleToolActions
      */
     public function perform(string $toolId,array $record,array $context): array
     {
+        $out=$this->performModule($toolId,$record,$context);
+        try{return $this->withLiveLists($toolId,$out,$context);}catch(\PDOException){return $out;}
+    }
+
+    /**
+     * Adds the module's live list to the tool's output document: the project's drawing register, the project's
+     * snag list (or the user's own unassigned snags), the user's CPD log with yearly totals, the company's checklists.
+     * @param array<string,mixed> $out @param array<string,mixed> $context @return array<string,mixed>
+     */
+    private function withLiveLists(string $toolId,array $out,array $context): array
+    {
+        if(!is_array($out['document']??null))return $out;
+        $o=(string)$context['organisationId'];$u=(string)$context['userId'];$a=$context['assignment']??[];$p=is_array($a)&&($a['mode']??'')==='internal_project'&&is_string($a['projectId']??null)&&$a['projectId']!==''?strtolower($a['projectId']):null;
+        $q=function(string $sql,array $args):array{$s=$this->pdo->prepare($sql);$s->execute($args);return $s->fetchAll(PDO::FETCH_ASSOC);};
+        $lbl=static fn(string $v):string=>ucfirst(str_replace('_',' ',$v));
+        if($toolId==='drawing_register'&&$p!==null){
+            $rows=$q("SELECT e.drawing_number,e.title,COALESCE(e.scale_label,'') scale_label,r.revision_code,e.status,e.issue_purpose FROM drawing_register_entries e JOIN document_revisions r ON r.id=e.revision_id WHERE e.organisation_id=UNHEX(:o) AND e.project_id=UNHEX(:p) AND e.status<>'superseded' ORDER BY e.drawing_number LIMIT 300",['o'=>$o,'p'=>$p]);
+            $out['document']['sections'][]=['heading'=>'Project drawing register (current revisions, '.count($rows).' drawings)','head'=>['Drawing number','Title','Scale','Rev','Status','Issued for'],'rows'=>array_map(static fn($r)=>[(string)$r['drawing_number'],(string)(str_starts_with((string)$r['title'],(string)$r['drawing_number'].' ')?substr((string)$r['title'],strlen((string)$r['drawing_number'])+1):$r['title']),(string)$r['scale_label'],(string)$r['revision_code'],$lbl((string)$r['status']),$lbl((string)$r['issue_purpose'])],$rows)];
+        }
+        if($toolId==='snag_creator'){
+            if($p!==null){$rows=$q("SELECT location_label,description,priority,responsible_party,DATE(due_at) due,status FROM site_snags WHERE organisation_id=UNHEX(:o) AND project_id=UNHEX(:p) ORDER BY FIELD(status,'open','allocated','ready_for_reinspection','closed','rejected'),FIELD(priority,'critical','high','medium','low'),due_at LIMIT 300",['o'=>$o,'p'=>$p]);$heading='Project snag list';}
+            else{$rows=array_map(static function($r){$i=json_decode((string)$r['i'],true)?:[];return['location_label'=>$i['location']??'','description'=>$i['description']??'','priority'=>$i['priority']??'','responsible_party'=>$i['responsibleParty']??'','due'=>$i['dueDate']??'','status'=>'unassigned draft'];},$q("SELECT input_payload i FROM tool_runs WHERE organisation_id=UNHEX(:o) AND user_id=UNHEX(:u) AND tool_id='snag_creator' AND status IN ('completed','issued') AND project_id IS NULL ORDER BY created_at DESC LIMIT 200",['o'=>$o,'u'=>$u]));$heading='Your snag list (not yet in a project)';
+                $i=$out['input'];array_unshift($rows,['location_label'=>$i['location'],'description'=>$i['description'],'priority'=>$i['priority'],'responsible_party'=>$i['responsibleParty'],'due'=>$i['dueDate'],'status'=>'unassigned draft']);}
+            $open=count(array_filter($rows,static fn($r)=>!in_array($r['status'],['closed','rejected'],true)));
+            $n=0;$out['document']['sections'][]=['heading'=>$heading.': '.count($rows).' snags, '.$open.' open','head'=>['No.','Location','Defect','Priority','Responsible','Due','Status'],'rows'=>array_map(static function($r)use(&$n,$lbl){return[(string)++$n,(string)$r['location_label'],mb_substr((string)$r['description'],0,160),$lbl((string)$r['priority']),(string)$r['responsible_party'],(string)$r['due'],$lbl((string)$r['status'])];},$rows)];
+        }
+        if($toolId==='cpd_standalone'){
+            $rows=$q("SELECT title,JSON_UNQUOTE(JSON_EXTRACT(payload,'$.provider')) provider,JSON_UNQUOTE(JSON_EXTRACT(payload,'$.completedOn')) d,CAST(JSON_EXTRACT(payload,'$.hours') AS DECIMAL(8,2)) h FROM module_records WHERE organisation_id=UNHEX(:o) AND created_by=UNHEX(:u) AND module_key='cpd_activity_log' ORDER BY d DESC LIMIT 500",['o'=>$o,'u'=>$u]);
+            $years=[];foreach($rows as $r){$y=substr((string)$r['d'],0,4);$years[$y]=($years[$y]??0)+(float)$r['h'];}krsort($years);
+            $fmt=static fn($v)=>rtrim(rtrim(number_format((float)$v,2,'.',''),'0'),'.');
+            $total=array_sum($years);$yr=substr((string)$out['input']['completedOn'],0,4);
+            $out['document']['headline']=$fmt($out['input']['hours']).' hours logged. '.$fmt($years[$yr]??0).' hours in '.$yr.', '.$fmt($total).' hours on record';
+            $out['document']['sections'][]=['heading'=>'Hours per year','head'=>['Year','Activities','Hours'],'rows'=>array_map(static fn($y)=>[(string)$y,(string)count(array_filter($rows,static fn($r)=>substr((string)$r['d'],0,4)===(string)$y)),$fmt($years[$y])],array_keys($years)),'foot'=>[['Total',(string)count($rows),$fmt($total)]]];
+            $out['document']['sections'][]=['heading'=>'Your CPD log','head'=>['Date','Activity','Provider','Hours'],'rows'=>array_map(static fn($r)=>[(string)$r['d'],(string)$r['title'],(string)$r['provider'],$fmt($r['h'])],$rows)];
+        }
+        if($toolId==='freelancer_resource_centre'){
+            $rows=$q("SELECT title,JSON_LENGTH(JSON_EXTRACT(payload,'$.items')) n,DATE(created_at) d FROM module_records WHERE organisation_id=UNHEX(:o) AND module_key='freelancer_resources' ORDER BY created_at DESC LIMIT 100",['o'=>$o]);
+            $out['document']['sections'][]=['heading'=>'Company resource centre ('.count($rows).' checklists)','head'=>['Checklist','Items','Added'],'rows'=>array_map(static fn($r)=>[(string)$r['title'],(string)$r['n'],(string)$r['d']],$rows)];
+        }
+        return $out;
+    }
+
+    /** @param array<string,mixed> $record @param array<string,mixed> $context @return array<string,mixed> */
+    private function performModule(string $toolId,array $record,array $context): array
+    {
         $organisationId=(string)($context['organisationId']??'');$userId=(string)($context['userId']??'');$role=(string)($context['role']??'');
         if($organisationId===''||$userId==='')throw new ToolException('tool_context_missing');
         $in=$record['input'];
@@ -289,10 +334,11 @@ final readonly class ModuleToolActions
     private function registerDrawings(string $o,string $u,string $role,string $projectId,array $in): array
     {
         $purpose=$this->purpose((string)$in['issueStatus']);$docs=new \Architex\Platform\Documents\DocumentService($this->pdo);$created=[];
-        $numbers=array_values(array_unique(array_filter(array_map('trim',$in['drawingNumbers']),fn($x)=>$x!=='')));
+        $meta=[];foreach($in['drawingNumbers'] as $line){[$no,$t,$sc]=StandaloneRecordToolService::columns((string)$line,3);if($no!==''&&!isset($meta[$no]))$meta[$no]=[$t,$sc];}
+        $numbers=array_keys($meta);$numbers=array_map('strval',$numbers);
         if($numbers===[]||count($numbers)>50)throw new ToolException('invalid_tool_input');
         $ph=implode(',',array_fill(0,count($numbers),'?'));$dup=$this->pdo->prepare("SELECT drawing_number FROM drawing_register_entries WHERE organisation_id=UNHEX(?) AND project_id=UNHEX(?) AND status<>'superseded' AND drawing_number IN ($ph) LIMIT 1");$dup->execute(array_merge([$o,$projectId],$numbers));if($dup->fetchColumn()!==false)throw new ToolException('drawing_number_already_registered');
-        foreach($numbers as $n){$d=$docs->create($o,$u,$role,['projectId'=>$projectId,'title'=>mb_substr($in['registerTitle'].' '.$n,0,220),'documentType'=>'drawing','discipline'=>'architectural','issuePurpose'=>$purpose,'revisionCode'=>mb_substr((string)$in['revision'],0,40),'notes'=>'Registered from the Drawing Register tool.','drawing'=>['drawingNumber'=>$n,'sheetType'=>'general','scale'=>null]]);$created[]=['drawingNumber'=>$n,'documentId'=>$d['documentId'],'revisionId'=>$d['id'],'revisionCode'=>$d['revisionCode'],'status'=>$d['status']];}
+        foreach($numbers as $n){$d=$docs->create($o,$u,$role,['projectId'=>$projectId,'title'=>mb_substr($meta[$n][0]!==''?$n.' '.$meta[$n][0]:$in['registerTitle'].' '.$n,0,220),'documentType'=>'drawing','discipline'=>'architectural','issuePurpose'=>$purpose,'revisionCode'=>mb_substr((string)$in['revision'],0,40),'notes'=>'Registered from the Drawing Register tool.','drawing'=>['drawingNumber'=>$n,'sheetType'=>'general','scale'=>$meta[$n][1]!==''?mb_substr($meta[$n][1],0,40):null]]);$created[]=['drawingNumber'=>$n,'documentId'=>$d['documentId'],'revisionId'=>$d['id'],'revisionCode'=>$d['revisionCode'],'status'=>$d['status']];}
         return['documents.drawing_register',(string)($created[0]['documentId']??''),'registered',['drawings'=>$created,'issuePurpose'=>$purpose]];
     }
 
@@ -331,11 +377,11 @@ final readonly class ModuleToolActions
     private function issueTransmittal(string $o,string $u,string $role,string $projectId,array $in): array
     {
         $revisionIds=[];$missing=[];
-        foreach($in['documents'] as $ref){$ref=trim((string)$ref);if($ref==='')continue;
+        foreach($in['documents'] as $ref){$ref=StandaloneRecordToolService::columns((string)$ref,1)[0];$ref=trim(explode('|',(string)$ref)[0]);if($ref==='')continue;
             $s=$this->pdo->prepare("SELECT LOWER(HEX(r.id)) FROM controlled_documents d JOIN document_revisions r ON r.id=d.current_revision_id LEFT JOIN drawing_register_entries e ON e.revision_id=r.id WHERE d.organisation_id=UNHEX(:o) AND d.project_id=UNHEX(:p) AND r.status IN ('approved','issued') AND (d.title=:t OR e.drawing_number=:t2) ORDER BY r.created_at DESC LIMIT 1");$s->execute(['o'=>$o,'p'=>$projectId,'t'=>$ref,'t2'=>$ref]);$id=$s->fetchColumn();
             if(is_string($id))$revisionIds[]=$id;else $missing[]=$ref;}
         if($missing!==[])throw new ToolException('transmittal_document_not_approved: '.implode(', ',array_slice($missing,0,5)));
-        $roles=[];foreach($in['recipients'] as $r){$r=strtolower(preg_replace('/[^a-z0-9]+/i','_',trim((string)$r))??'');$r=trim($r,'_');if($r!==''&&preg_match('/\A[a-z][a-z0-9_]{1,59}\z/',$r)===1)$roles[]=$r;}
+        $roles=[];foreach($in['recipients'] as $r){$rc=StandaloneRecordToolService::columns((string)$r,3);$r=str_contains((string)$r,'|')?$rc[1]:$rc[0];$r=strtolower(preg_replace('/[^a-z0-9]+/i','_',trim((string)$r))??'');$r=trim($r,'_');if($r!==''&&preg_match('/\A[a-z][a-z0-9_]{1,59}\z/',$r)===1)$roles[]=$r;}
         $svc=new \Architex\Platform\Documents\DocumentTransmittalService($this->pdo);$t=$svc->create($o,$u,$role,['projectId'=>$projectId,'code'=>mb_substr((string)$in['issueNumber'],0,60),'title'=>mb_substr('Issue sheet '.$in['issueNumber'],0,220),'purpose'=>$this->purpose((string)$in['purpose']),'recipientRoles'=>array_values(array_unique($roles)),'revisionIds'=>array_values(array_unique($revisionIds)),'notes'=>(string)$in['purpose']]);
         $t=$svc->issue($o,$u,$role,(string)$t['id'],true,mb_substr('Issued from the Doc Control Issue tool: '.$in['purpose'],0,500));
         return['documents.transmittal',(string)$t['id'],(string)$t['status'],$t];

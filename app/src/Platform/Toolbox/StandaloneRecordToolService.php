@@ -67,6 +67,7 @@ final readonly class StandaloneRecordToolService
             default=>[],
         };
         $title=$this->title($definition['name'],$normalized);$recordType=match($toolId){'rfi_generator'=>'rfi','rfi_response'=>'rfi_response','doc_control_issue'=>'document_issue','drawing_register'=>'drawing_register','technical_brief','brief_wizard'=>'brief','payment_claim_builder'=>'payment_claim',default=>$toolId};$canonical=json_encode(['toolId'=>$toolId,'input'=>$normalized],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        $document=$this->document($toolId,$normalized);if($document!==null)$special['document']=$document;
         return['tool'=>$toolId,'recordType'=>$recordType,'title'=>$title,'reference'=>$this->reference($normalized),'status'=>'draft','input'=>$normalized]+$special+['recordChecksum'=>hash('sha256',$canonical),'humanEntered'=>true,'issueEligible'=>false,'advisoryOnly'=>true,'limitations'=>'Human-entered standalone record. Source facts, contractual effect, compliance, payment, approval and professional responsibility require authorised review.'];
     }
 
@@ -78,6 +79,46 @@ final readonly class StandaloneRecordToolService
     private function tender(array $values):array{$base=$this->cents($values['baseCost']);$overhead=(int)round($base*$values['overheadPercent']/100);$profit=(int)round(($base+$overhead)*$values['profitPercent']/100);return['baseCostCents'=>$base,'overheadCents'=>$overhead,'profitCents'=>$profit,'totalCents'=>$base+$overhead+$profit];}
     /** @param array<string,mixed> $values @return array<string,int> */
     private function claim(array $values):array{$gross=$this->cents($values['grossAmount']);$previous=$this->cents($values['previousCertified']);if($previous>$gross)throw new ToolException('invalid_tool_input');$current=$gross-$previous;$retention=(int)round($current*$values['retentionPercent']/100);return['grossAmountCents'=>$gross,'previousCertifiedCents'=>$previous,'currentClaimCents'=>$current,'retentionCents'=>$retention,'netClaimCents'=>$current-$retention];}
+    /** Splits a "col | col | col" line into exactly $n trimmed columns. @return list<string> */
+    public static function columns(string $line,int $n):array{$c=array_map('trim',explode('|',$line));$c=array_slice(array_pad($c,$n,''),0,$n);if(count(explode('|',$line))>$n)$c[$n-1]=trim(implode(' | ',array_slice(array_map('trim',explode('|',$line)),$n-1)));return$c;}
+    private function today():string{return(new DateTimeImmutable('now',new \DateTimeZone('Africa/Johannesburg')))->format('Y-m-d');}
+    private function label(string $v):string{return ucfirst(str_replace('_',' ',$v));}
+    /**
+     * The tool's own output document: what the user reads, prints or sends. Built from the validated input only;
+     * ModuleToolActions adds the module's live lists (register, snag list, CPD log) after the module write.
+     * @param array<string,mixed> $n @return array<string,mixed>|null
+     */
+    private function document(string $toolId,array $n):?array
+    {
+        $today=$this->today();
+        switch($toolId){
+            case 'drawing_register':
+                $rows=[];$i=0;foreach($n['drawingNumbers'] as $line){[$no,$t,$sc,$sz]=self::columns($line,4);$rows[]=[(string)++$i,$no,$t!==''?$t:'(untitled)',$sc!==''?$sc:'NTS',$sz!==''?$sz:'-',$n['revision'],$n['issueStatus']];}
+                return['type'=>'drawing_register','title'=>'Drawing register: '.$n['registerTitle'],'headline'=>count($rows).' drawing'.(count($rows)===1?'':'s').' at revision '.$n['revision'].', '.$n['issueStatus'],'meta'=>[['Register',$n['registerTitle']],['Revision',$n['revision']],['Issue status',$n['issueStatus']],['Date',$today],['Drawings',(string)count($rows)]],'sections'=>[['heading'=>'Drawings','head'=>['No.','Drawing number','Title','Scale','Sheet','Rev','Status'],'rows'=>$rows]]];
+            case 'technical_brief':
+                $num=static function(array $l):array{$o=[];$i=0;foreach($l as $x)$o[]=[(string)++$i,$x];return$o;};
+                return['type'=>'technical_brief','title'=>'Technical brief: '.$n['title'],'headline'=>count($n['deliverables']).' deliverables, '.count($n['assumptions']).' assumptions, '.count($n['exclusions']).' exclusions','meta'=>[['Brief',$n['title']],['Date',$today],['Status','Draft for client review']],'sections'=>[['heading'=>'1. Scope of work','text'=>$n['scope']],['heading'=>'2. Deliverables','head'=>['No.','Deliverable'],'rows'=>$num($n['deliverables'])],['heading'=>'3. Assumptions','head'=>['No.','Assumption'],'rows'=>$num($n['assumptions'])],['heading'=>'4. Exclusions','head'=>['No.','Not included'],'rows'=>$num($n['exclusions'])],['heading'=>'5. Sign-off','head'=>['Party','Name','Signature','Date'],'rows'=>[['Client','','',''],['Professional','','','']]]]];
+            case 'doc_control_issue':
+                $rec=[];foreach($n['recipients'] as $line){[$nm,$rl,$cp]=self::columns($line,3);$rec[]=[$nm,$rl!==''?$rl:'-',$cp!==''?$cp:'1 x PDF'];}
+                $docs=[];$i=0;foreach($n['documents'] as $line){[$no,$t,$rv,$fm]=self::columns($line,4);$docs[]=[(string)++$i,$no,$t!==''?$t:'-',$rv!==''?$rv:'-',$fm!==''?$fm:'PDF'];}
+                return['type'=>'doc_control_issue','title'=>'Document issue sheet / transmittal '.$n['issueNumber'],'headline'=>'Issue '.$n['issueNumber'].': '.count($docs).' document'.(count($docs)===1?'':'s').' to '.count($rec).' recipient'.(count($rec)===1?'':'s'),'meta'=>[['Issue number',$n['issueNumber']],['Date of issue',$today],['Purpose of issue',$n['purpose']],['Documents',(string)count($docs)],['Recipients',(string)count($rec)]],'sections'=>[['heading'=>'Documents issued','head'=>['No.','Document number','Title','Rev','Format'],'rows'=>$docs],['heading'=>'Distribution','head'=>['Recipient','Company / role','Copies / format'],'rows'=>$rec],['heading'=>'Acknowledgement of receipt','head'=>['Recipient','Signature','Date'],'rows'=>array_map(static fn($r)=>[$r[0],'',''],$rec)]]];
+            case 'rfi_generator':
+                $days=(int)(new DateTimeImmutable($today))->diff(new DateTimeImmutable($n['requiredBy']))->format('%r%a');
+                return['type'=>'rfi','title'=>'Request for information '.$n['reference'],'headline'=>'RFI '.$n['reference'].': response required by '.$n['requiredBy'].' ('.($days>=0?$days.' day'.($days===1?'':'s').' from today':abs($days).' days overdue').')','meta'=>[['RFI number',$n['reference']],['Subject',$n['subject']],['Discipline',$this->label($n['discipline'])],['Date raised',$today],['Response required by',$n['requiredBy']],['Days to respond',(string)$days],['Status','Open, awaiting response']],'sections'=>[['heading'=>'Question','text'=>$n['question']],['heading'=>'Background and references','text'=>$n['details']],['heading'=>'Response','head'=>['Responded by','Date','Response / instruction'],'rows'=>[['','','']]]]];
+            case 'rfi_response':
+                return['type'=>'rfi_response','title'=>'RFI response '.$n['responseReference'],'headline'=>'Response '.$n['responseReference'].' to RFI '.$n['rfiReference'].', dated '.$n['respondedOn'],'meta'=>[['RFI number',$n['rfiReference']],['Response reference',$n['responseReference']],['Responded on',$n['respondedOn']],['Status','Answered']],'sections'=>[['heading'=>'Response / instruction','text'=>$n['response']],['heading'=>'Acceptance','head'=>['Received by','Signature','Date'],'rows'=>[['','','']]]]];
+            case 'snag_creator':
+                $days=(int)(new DateTimeImmutable($today))->diff(new DateTimeImmutable($n['dueDate']))->format('%r%a');
+                return['type'=>'snag','title'=>'Snag '.$n['reference'],'headline'=>$this->label($n['priority']).' priority snag at '.$n['location'].', due '.$n['dueDate'].' ('.($days>=0?$days.' days':abs($days).' days overdue').')','meta'=>[['Snag reference',$n['reference']],['Location',$n['location']],['Priority',$this->label($n['priority'])],['Responsible party',$n['responsibleParty']],['Raised',$today],['Due',$n['dueDate']],['Status','Open']],'sections'=>[['heading'=>'Defect','text'=>$n['description']],['heading'=>'Close-out','head'=>['Rectified by','Date','Inspected by','Accepted'],'rows'=>[['','','','']]]]];
+            case 'cpd_standalone':
+                return['type'=>'cpd','title'=>'CPD record: '.$n['activityTitle'],'headline'=>$this->trim0($n['hours']).' hours logged for '.$n['activityTitle'],'meta'=>[['Activity',$n['activityTitle']],['Provider',$n['provider']],['Completed on',$n['completedOn']],['Hours',$this->trim0($n['hours'])],['Cycle year',substr($n['completedOn'],0,4)],['Evidence','Self-declared until a certificate is attached']],'sections'=>[['heading'=>'Reflection','text'=>$n['reflection']]]];
+            case 'freelancer_resource_centre':
+                $rows=[];$i=0;foreach($n['items'] as $line){[$it,$who,$note]=self::columns($line,3);$rows[]=[(string)++$i,$it,$who!==''?$who:'Freelancer',$note,'☐'];}
+                return['type'=>'checklist','title'=>'Checklist: '.$n['checklistTitle'],'headline'=>count($rows).' checklist item'.(count($rows)===1?'':'s'),'meta'=>[['Checklist',$n['checklistTitle']],['Items',(string)count($rows)],['Issued',$today]],'sections'=>[['heading'=>'Checklist','head'=>['No.','Item','Who','Notes','Done'],'rows'=>$rows],['heading'=>'Notes','text'=>$n['notes']]]];
+        }
+        return null;
+    }
+    private function trim0(float|int $v):string{return rtrim(rtrim(number_format((float)$v,2,'.',''),'0'),'.');}
     private function cents(float|int $value):int{$cents=(int)round($value*100);if($cents<0||$cents>9_000_000_000_000)throw new ToolException('invalid_tool_input');return$cents;}
     private function title(string $fallback,array $values):string{foreach(['title','registerTitle','briefTitle','activityTitle','reviewTitle','productName','checklistTitle','subject']as$key)if(is_string($values[$key]??null)&&$values[$key]!=='')return$values[$key];return$fallback;}
     private function reference(array $values):?string{foreach(['reference','issueNumber','projectReference','tenderReference','claimReference','packageReference','snagReference','rfiReference','rfqReference','quoteNumber','noteNumber','certificateReference','outputReference','userReference','tariffName','configName','productCode']as$key)if(is_string($values[$key]??null)&&$values[$key]!=='')return$values[$key];return null;}
