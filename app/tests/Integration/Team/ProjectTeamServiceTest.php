@@ -106,7 +106,7 @@ final class ProjectTeamServiceTest extends MariaDbTestCase
     {
         [$organisationId,$ownerId,$projectId]=$this->seedProjectTenant('team-gamma');
         $service=new ProjectTeamService($this->pdo);
-        foreach(['client'=>'Client','supplier'=>'Supplier'] as $role=>$label){
+        foreach(['client'=>'Client','supplier'=>'Supplier','organisation_admin'=>'Organisation admin','firm_admin'=>'Firm admin'] as $role=>$label){
             [$candidateOrganisation,$candidateId]=$this->seedUserTenant('team-'.$role);
             $this->seedSignupRole($candidateOrganisation,$candidateId,$role);
             $invitation=$service->invite($organisationId,$projectId,$ownerId,$candidateId,$role,$label);
@@ -122,7 +122,7 @@ final class ProjectTeamServiceTest extends MariaDbTestCase
             catch(TeamException $exception){self::assertSame('candidate_verification_required',$exception->reason);}
         }
         $audit=$this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE action IN ('project_team.invited','project_team.accepted')")->fetchColumn();
-        self::assertSame(4,(int)$audit);
+        self::assertSame(8,(int)$audit);
     }
 
     private function seedSignupRole(string $organisationId,string $userId,string $role):void

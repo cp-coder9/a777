@@ -137,12 +137,13 @@ final readonly class ProjectTeamService
         $this->audit->append($organisationId,$userId,'organisation_membership.project_team_revoked','organisation_membership',$userId,['role'=>'member']);
     }
     /**
-     * Roles that are not a registered profession. A client or a supplier has no council registration to verify,
+     * Roles that are not a registered profession. A client, a supplier, or a firm or organisation administrator
+     * (governance roles) has no council registration to verify,
      * so the project owner can invite them to the team without one; they join with grade 'not_required'.
      * Every other role (architect, engineer, QS, contractor, subcontractor, ...) still needs a reviewed or
      * externally verified professional registration before they can be invited or accept.
      */
-    public const REGISTRATION_NOT_REQUIRED=['client','supplier'];
+    public const REGISTRATION_NOT_REQUIRED=['client','supplier','firm_admin','organisation_admin'];
     private function teamGrade(string $userId):string
     {
         $grade=$this->verificationGrade($userId);if($grade!==null)return $grade;
