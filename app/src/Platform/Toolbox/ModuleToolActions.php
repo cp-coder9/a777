@@ -92,6 +92,7 @@ final readonly class ModuleToolActions
         [$module,$recordId,$status,$data]=$result;
         if($recordId!==null)(new AuditService($this->pdo))->append($organisationId,$userId,'toolbox.module_action','tool_module_record',$recordId,['toolId'=>$toolId,'module'=>$module,'status'=>$status]);
         else{$a=$context['assignment']??[];$subject=is_array($a)&&is_string($a['projectId']??null)&&$a['projectId']!==''?strtolower($a['projectId']):$organisationId;(new AuditService($this->pdo))->append($organisationId,$userId,'toolbox.module_read','tool_module_read',$subject,['toolId'=>$toolId,'module'=>$module,'status'=>$status]);}
+        if($toolId==='quote_response'&&is_array($data)&&is_string($data['rfqId']??null)){$masked='RFQ '.$data['rfqId'];$record['reference']=$masked;if(is_array($record['input']??null))$record['input']['rfqReference']=$masked;unset($record['recordChecksum']);$record['recordChecksum']=hash('sha256',json_encode(['toolId'=>$toolId,'input'=>$record['input']],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));}
         $record['status']=$status;$record['advisoryOnly']=false;
         $record['moduleRecord']=['module'=>$module,'id'=>$recordId,'status'=>$status,'data'=>$data];
         $record['limitations']='This run wrote to (or read from) the '.$module.' module. The module record is the source of truth; this tool run is the audit link to it.';
