@@ -125,6 +125,73 @@ final class AgentOrchestrationServiceTest extends MariaDbTestCase
     }
 
     /** @return array{string,string,string} */
+    public function testToolboxAiReviewQueueDecidesAGateAsPlatformAdmin(): void
+    {
+        [$organisation, $owner, $project] = $this->tenant('r9-agent');
+        $member = $this->member($organisation, 'r9-agent-member@example.test', 'member');
+        $service = new AgentOrchestrationService($this->pdo);
+
+        $context = $service->bootstrap($organisation, $member, $project, [
+            'displayName' => 'Project Wingman',
+            'purpose' => 'Coordinate project risks without replacing professional decisions.',
+            'memoryScope' => ['project_phase', 'assigned_actions', 'approved_records'],
+            'memoryExclusions' => ['other_users_private_context', 'other_tenants'],
+            'retentionUntil' => '2031-08-29',
+            'humanConfirmed' => true,
+        ]);
+        self::assertSame($member, $context['userContext']['userId']);
+
+        $policy = $service->createPolicy($organisation, $owner, 'owner', [
+            'policyKey' => 'formal_instruction_review',
+            'title' => 'Formal instruction review',
+            'rules' => ['requireApproval' => true, 'allowPermissionBypass' => false, 'allowExternalDispatch' => false],
+            'humanConfirmed' => true,
+        ]);
+        $route = $service->createRoute($organisation, $owner, 'owner', $project, [
+            'eventType' => 'site.blocker_detected',
+            'sourceModule' => 'site_execution_field_control',
+            'targetRole' => 'owner',
+            'policyId' => $policy['id'],
+            'createDraft' => true,
+            'approvalRequired' => true,
+            'humanConfirmed' => true,
+        ]);
+        $policyV2 = $service->createPolicy($organisation, $owner, 'owner', [
+            'policyKey' => 'formal_instruction_review',
+            'title' => 'Formal instruction review updated',
+            'rules' => ['requireApproval' => true, 'allowPermissionBypass' => false, 'allowExternalDispatch' => false],
+            'humanConfirmed' => true,
+        ]);
+        self::assertSame(2, $policyV2['version']);
+
+        $sourceId = Identifier::generate();
+        $result = $service->routeEvent($organisation, $member, $project, [
+            'eventType' => 'site.blocker_detected',
+            'sourceType' => 'site_payment_blocker',
+            'sourceObjectId' => $sourceId,
+            'title' => 'Review unresolved inspection blocker',
+            'facts' => ['severity' => 'high', 'instructionStatus' => 'not_issued'],
+            'humanConfirmed' => true,
+        ]);
+        [$platformOrg, $platformUser] = $this->tenant('r9-platform');
+        $tools = new \Architex\Platform\Toolbox\ModuleToolActions($this->pdo, new \Architex\Platform\SiteExecution\SiteExecutionService($this->pdo), new \Architex\Platform\Trust\VerificationService($this->pdo));
+        $ctx = ['organisationId' => $platformOrg, 'userId' => $platformUser, 'role' => 'owner', 'assignment' => ['mode' => 'none']];
+        $reason = function (callable $c) { try { $c(); return 'none'; } catch (\Throwable $e) { return property_exists($e, 'reason') ? (string) $e->reason : $e->getMessage(); } };
+        $in = ['outputReference' => $result['approvalGate']['id'], 'decision' => 'approve', 'reviewNote' => 'Checked the drafted instruction against the blocker facts.', 'reviewedOn' => '2026-12-20'];
+        self::assertSame('agent_platform_reviewer_required', $reason(fn() => $tools->perform('ai_review_queue', ['input' => $in], $ctx)));
+        $this->grantPlatformRole($platformUser, 'platform_admin');
+        self::assertSame('ai_review_decision_invalid', $reason(fn() => $tools->perform('ai_review_queue', ['input' => ['decision' => 'maybe'] + $in], $ctx)));
+        self::assertSame('ai_review_note_required', $reason(fn() => $tools->perform('ai_review_queue', ['input' => ['reviewNote' => 'ok'] + $in], $ctx)));
+        self::assertSame('agent_approval_gate_not_found', $reason(fn() => $tools->perform('ai_review_queue', ['input' => ['outputReference' => str_repeat('0', 32)] + $in], $ctx)));
+        $r = $tools->perform('ai_review_queue', ['input' => $in], $ctx);
+        self::assertSame('agent.approval_gate', $r['moduleRecord']['module']);
+        self::assertSame('approved', $r['moduleRecord']['status']);
+        self::assertFalse($r['moduleRecord']['data']['externalDispatchPerformed']);
+        self::assertSame('approved', (string) $this->pdo->query("SELECT status FROM agent_approval_gates WHERE id=UNHEX('{$result['approvalGate']['id']}')")->fetchColumn());
+        self::assertSame(1, (int) $this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE organisation_id=UNHEX('$platformOrg') AND action='toolbox.module_action'")->fetchColumn());
+        self::assertNotSame('none', $reason(fn() => $tools->perform('ai_review_queue', ['input' => $in], $ctx)));
+    }
+
     private function tenant(string $slug): array
     {
         $organisation = Identifier::generate(); $user = Identifier::generate(); $project = Identifier::generate();

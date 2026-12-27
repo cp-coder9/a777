@@ -24,7 +24,7 @@ use PDO;
  */
 final readonly class ModuleToolActions
 {
-    public const WIRED = ['material_procurement','package_scope_viewer','plant_register','workforce_timesheet','tender_bid_bench','soft_cost_estimator','proposal_comparison','cpd_standalone','freelancer_resource_centre','admin_governance','payment_rate_config','rfi_generator','rfi_response','snag_creator','user_verification_console','audit_trail_viewer','payment_claim_builder','drawing_register','brief_wizard','technical_brief','warranty_upload','shop_drawing_submission','doc_control_issue','payment_dashboard','progress_viewer','cad_upload_check','snag_evidence_upload','fee_tariff_editor'];
+    public const WIRED = ['catalogue_manager','quote_response','delivery_note','freelancer_timesheet','deliverable_submission','ai_review_queue','material_procurement','package_scope_viewer','plant_register','workforce_timesheet','tender_bid_bench','soft_cost_estimator','proposal_comparison','cpd_standalone','freelancer_resource_centre','admin_governance','payment_rate_config','rfi_generator','rfi_response','snag_creator','user_verification_console','audit_trail_viewer','payment_claim_builder','drawing_register','brief_wizard','technical_brief','warranty_upload','shop_drawing_submission','doc_control_issue','payment_dashboard','progress_viewer','cad_upload_check','snag_evidence_upload','fee_tariff_editor'];
     public const RFI_DISCIPLINES = ['architectural','structural','civil','electrical','mechanical','quantity_surveying'];
     public const SNAG_PRIORITIES = ['low','medium','high','critical'];
     public const VERIFICATION_KINDS = ['professional_registration','company_document','insurance_compliance','contractor_supplier_compliance'];
@@ -77,12 +77,18 @@ final readonly class ModuleToolActions
                 'freelancer_resource_centre'=>$this->freelancerChecklist($organisationId,$userId,$role,$in),
                 'admin_governance'=>$this->governanceReview($organisationId,$userId,$role,$in),
                 'payment_rate_config'=>$this->paymentRate($organisationId,$userId,$in),
+                'catalogue_manager'=>$this->catalogueRevision($organisationId,$userId,$role,$this->projectId($context),$in),
+                'quote_response'=>$this->supplierQuote($organisationId,$userId,$role,$this->projectId($context),$in),
+                'delivery_note'=>$this->deliveryNote($organisationId,$userId,$role,$this->projectId($context),$in),
+                'freelancer_timesheet'=>$this->freelancerTimesheet($organisationId,$userId,$role,$in),
+                'deliverable_submission'=>$this->freelancerDeliverable($organisationId,$userId,$role,$in),
+                'ai_review_queue'=>$this->aiReview($userId,$in),
                 default=>throw new ToolException('unknown_tool'),
             };
         }catch(ToolException $e){throw $e;}
         catch(SiteExecutionException $e){throw new ToolException($e->getMessage());}
         catch(TrustException $e){throw new ToolException($e->getMessage());}
-        catch(\Architex\Platform\Procurement\ProcurementException|\Architex\Platform\ModuleRecords\ModuleRecordException|\Architex\Platform\Fees\FeeException|\Architex\Platform\Finance\CommercialControlException|\Architex\Platform\Documents\DocumentException|\Architex\Platform\Brief\BriefException $e){throw new ToolException($e->getMessage());}
+        catch(\Architex\Platform\SupplierProcurement\SupplierProcurementException|\Architex\Platform\Freelancer\JobTicketMarketplaceException|\Architex\Platform\Agent\AgentOrchestrationException|\Architex\Platform\Procurement\ProcurementException|\Architex\Platform\ModuleRecords\ModuleRecordException|\Architex\Platform\Fees\FeeException|\Architex\Platform\Finance\CommercialControlException|\Architex\Platform\Documents\DocumentException|\Architex\Platform\Brief\BriefException $e){throw new ToolException($e->getMessage());}
         [$module,$recordId,$status,$data]=$result;
         if($recordId!==null)(new AuditService($this->pdo))->append($organisationId,$userId,'toolbox.module_action','tool_module_record',$recordId,['toolId'=>$toolId,'module'=>$module,'status'=>$status]);
         else{$a=$context['assignment']??[];$subject=is_array($a)&&is_string($a['projectId']??null)&&$a['projectId']!==''?strtolower($a['projectId']):$organisationId;(new AuditService($this->pdo))->append($organisationId,$userId,'toolbox.module_read','tool_module_read',$subject,['toolId'=>$toolId,'module'=>$module,'status'=>$status]);}
@@ -468,4 +474,111 @@ final readonly class ModuleToolActions
         if(($pkg['projectId']??'')!==$projectId)throw new ToolException('procurement_package_not_found');
         return['procurement.package_scope',null,'read',['packageId'=>$id,'packageNumber'=>$pkg['packageNumber'],'title'=>$pkg['title'],'status'=>$pkg['status'],'scopeSummary'=>$pkg['scopeSummary'],'procurementMethod'=>$pkg['procurementMethod'],'estimatedValueZar'=>$pkg['estimatedValueZar'],'requiredReturnables'=>$pkg['requiredReturnables'],'evaluationCriteria'=>$pkg['evaluationCriteria'],'deadlineAt'=>$pkg['deadlineAt'],'yourNotes'=>['scope'=>mb_substr((string)$in['scope'],0,1000),'deliverables'=>mb_substr((string)$in['deliverables'],0,1000),'paymentTerms'=>mb_substr((string)$in['paymentTerms'],0,500)]]];
     }
+    private function supplierService(): \Architex\Platform\SupplierProcurement\SupplierProcurementService
+    {
+        return new \Architex\Platform\SupplierProcurement\SupplierProcurementService($this->pdo,new \Architex\Platform\SupplierProcurement\SupplierCatalogueNormaliser());
+    }
+
+    private function userEmail(string $u): string
+    {
+        $s=$this->pdo->prepare('SELECT LOWER(email) FROM users WHERE id=UNHEX(:u)');$s->execute(['u'=>$u]);$e=$s->fetchColumn();if(!is_string($e)||$e==='')throw new ToolException('tool_context_missing');return $e;
+    }
+
+    /** The supplier profile on the open project that names this user as its contact. */
+    private function ownSupplierProfile(string $o,string $u,string $projectId): array
+    {
+        $s=$this->pdo->prepare("SELECT LOWER(HEX(id)) id,name,capability_level FROM supplier_profiles WHERE organisation_id=UNHEX(:o) AND project_id=UNHEX(:p) AND LOWER(contact_email)=:e ORDER BY created_at DESC LIMIT 1");$s->execute(['o'=>$o,'p'=>$projectId,'e'=>$this->userEmail($u)]);$r=$s->fetch(PDO::FETCH_ASSOC);
+        if(!is_array($r))throw new ToolException('supplier_profile_not_found');return $r;
+    }
+
+    private function catalogueRevision(string $o,string $u,string $role,string $projectId,array $in): array
+    {
+        $this->assertWrite($role);$supplier=$this->ownSupplierProfile($o,$u,$projectId);
+        $price=$this->cents($in['unitPrice']);if($price<=0)throw new ToolException('invalid_tool_input');
+        $lead=$in['leadTimeDays'];if(!is_numeric($lead)||(float)$lead!=floor((float)$lead)||(int)$lead<0||(int)$lead>365)throw new ToolException('invalid_tool_input');
+        $availability=trim((string)$in['availability']);if(preg_match('/\A(\d+(?:\.\d+)?)\s*(.*)\z/u',$availability,$m)!==1)throw new ToolException('catalogue_availability_invalid');
+        $unit=strtolower(trim($m[2]))!==''?strtolower(trim(preg_replace('/\s+(in stock|available|on hand)\z/i','',trim($m[2])))):'each';if($unit===''||mb_strlen($unit)>20)$unit='each';
+        $code=strtoupper(trim((string)$in['productCode']));if(preg_match('/\A[A-Z0-9][A-Z0-9._\/-]{1,59}\z/',$code)!==1)throw new ToolException('catalogue_product_code_invalid');
+        $name=trim((string)$in['productName']);
+        $rev=$this->supplierService()->importCatalogue($o,$u,$role,$supplier['id'],['sourceKind'=>'manual','idempotencyKey'=>'tool-catalogue-'.bin2hex(random_bytes(8)),'items'=>[['sku'=>$code,'name'=>$name,'category'=>'general','unit'=>$unit,'priceZar'=>$price/100,'stockQuantity'=>(float)$m[1],'leadTimeDays'=>(int)$lead]]]);
+        return ['supplier.catalogue',(string)$rev['id'],'issued',['supplier'=>(string)$supplier['name'],'revision'=>(int)$rev['revision'],'sku'=>$code,'productName'=>$name,'unitPriceZar'=>number_format($price/100,2,'.',''),'stock'=>(float)$m[1],'unit'=>$unit,'leadTimeDays'=>(int)$lead,'itemCount'=>(int)$rev['itemCount']]];
+    }
+
+    private function supplierQuote(string $o,string $u,string $role,string $projectId,array $in): array
+    {
+        $this->assertWrite($role);$supplier=$this->ownSupplierProfile($o,$u,$projectId);
+        $token=trim((string)$in['rfqReference']);if(preg_match('~[?&#/=]([A-Za-z0-9_-]{43})\z~',$token,$m)===1)$token=$m[1];
+        if(preg_match('/\A[A-Za-z0-9_-]{43}\z/',$token)!==1)throw new ToolException('quote_rfq_reference_invalid');
+        $r=$this->pdo->prepare("SELECT LOWER(HEX(id)) id,LOWER(HEX(package_id)) package_id,LOWER(HEX(supplier_id)) supplier_id FROM supplier_rfqs WHERE token_hash=:h AND organisation_id=UNHEX(:o) AND project_id=UNHEX(:p)");$r->execute(['h'=>hash('sha256',$token),'o'=>$o,'p'=>$projectId]);$rfq=$r->fetch(PDO::FETCH_ASSOC);
+        if(!is_array($rfq)||$rfq['supplier_id']!==$supplier['id'])throw new ToolException('supplier_rfq_not_found');
+        $l=$this->pdo->prepare("SELECT LOWER(HEX(id)) FROM supplier_integration_package_lines WHERE package_id=UNHEX(:k) AND organisation_id=UNHEX(:o)");$l->execute(['k'=>$rfq['package_id'],'o'=>$o]);$lines=$l->fetchAll(PDO::FETCH_COLUMN);
+        if(count($lines)!==1)throw new ToolException('quote_multi_line_rfq');
+        $qty=(float)$in['quantity'];$rate=$this->cents($in['unitRate']);if($qty<=0||$rate<=0)throw new ToolException('invalid_tool_input');
+        $today=(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('Y-m-d');if((string)$in['validUntil']<$today)throw new ToolException('quote_valid_until_past');
+        $quals=array_values(array_filter(array_map('trim',(array)$in['qualifications']),static fn($x)=>$x!==''));
+        $q=$this->supplierService()->submitQuote($token,['quoteReference'=>trim((string)$in['quoteNumber']),'validUntil'=>(string)$in['validUntil'],'qualifications'=>$quals,'lines'=>[['packageLineId'=>$lines[0],'quantity'=>$qty,'unitPriceZar'=>$rate/100,'stockQuantity'=>0,'leadTimeDays'=>0]]]);
+        return ['supplier.quote',(string)$q['id'],'submitted',['quoteNumber'=>trim((string)$in['quoteNumber']),'rfqId'=>$rfq['id'],'revision'=>(int)($q['revision']??1),'totalZar'=>number_format(((int)($q['totalCents']??round($qty*$rate)))/100,2,'.',''),'validUntil'=>(string)$in['validUntil']]];
+    }
+
+    private function deliveryNote(string $o,string $u,string $role,string $projectId,array $in): array
+    {
+        $this->assertWrite($role);
+        $po=trim((string)($in['poReference']??''));if($po==='')throw new ToolException('delivery_po_required');
+        $s=$this->pdo->prepare("SELECT LOWER(HEX(id)) id,status FROM supplier_purchase_orders WHERE organisation_id=UNHEX(:o) AND project_id=UNHEX(:p) AND order_number=:n");$s->execute(['o'=>$o,'p'=>$projectId,'n'=>$po]);$row=$s->fetch(PDO::FETCH_ASSOC);if(!is_array($row))throw new ToolException('delivery_po_not_found');
+        $items=array_values(array_filter(array_map('trim',(array)$in['items']),static fn($x)=>$x!==''));if($items===[])throw new ToolException('invalid_tool_input');
+        $today=(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('Y-m-d');if((string)$in['deliveredOn']>$today)throw new ToolException('delivery_date_future');
+        $d=$this->supplierService()->recordDelivery($o,$u,$role,$row['id'],['status'=>'delivered_to_site','deliveryReference'=>trim((string)$in['noteNumber']),'idempotencyKey'=>'tool-delivery-'.hash('sha256',$row['id'].'|'.trim((string)$in['noteNumber']))]);
+        $sum=$this->pdo->prepare('SELECT status FROM supplier_purchase_orders WHERE id=UNHEX(:id)');$sum->execute(['id'=>$row['id']]);
+        return ['supplier.delivery',(string)$d['id'],(string)$d['status'],['deliveryReference'=>(string)$d['deliveryReference'],'purchaseOrder'=>$po,'purchaseOrderStatus'=>(string)$sum->fetchColumn(),'recipient'=>trim((string)$in['recipient']),'deliveredOn'=>(string)$in['deliveredOn'],'items'=>implode('; ',$items)]];
+    }
+
+    private function freelancerService(): \Architex\Platform\Freelancer\JobTicketMarketplaceService
+    {
+        return new \Architex\Platform\Freelancer\JobTicketMarketplaceService($this->pdo,new \Architex\Platform\Freelancer\JobTicketMarketplacePolicy());
+    }
+
+    /** The one active engagement where this user is the engaged freelancer. */
+    private function ownEngagement(string $o,string $u): array
+    {
+        $s=$this->pdo->prepare("SELECT LOWER(HEX(e.id)) id,LOWER(HEX(e.organisation_id)) org FROM freelancer_engagements e JOIN freelancer_profiles p ON p.id=e.freelancer_profile_id WHERE p.organisation_id=UNHEX(:o) AND p.user_id=UNHEX(:u) AND e.status='active' ORDER BY e.created_at DESC LIMIT 2");$s->execute(['o'=>$o,'u'=>$u]);$rows=$s->fetchAll(PDO::FETCH_ASSOC);
+        if($rows===[])throw new ToolException('freelancer_engagement_not_found');if(count($rows)>1)throw new ToolException('freelancer_engagement_ambiguous');return $rows[0];
+    }
+
+    private function freelancerTimesheet(string $o,string $u,string $role,array $in): array
+    {
+        $this->assertWrite($role);$e=$this->ownEngagement($o,$u);
+        $start=new DateTimeImmutable((string)$in['periodStart']);$end=new DateTimeImmutable((string)$in['periodEnd']);$days=(int)$start->diff($end)->format('%r%a')+1;
+        if($days<1||$days>7)throw new ToolException('freelancer_timesheet_period_invalid');
+        $today=(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('Y-m-d');if($end->format('Y-m-d')>$today)throw new ToolException('freelancer_timesheet_period_future');
+        $hours=(float)$in['hours'];$rate=$this->cents($in['hourlyRate']);if($hours<=0||$hours>$days*24||$rate<=0)throw new ToolException('invalid_tool_input');
+        $notes=trim((string)$in['deliverableNotes']);if(mb_strlen($notes)<5)throw new ToolException('invalid_tool_input');
+        $per=round($hours/$days,2);$entries=[];$left=$hours;for($i=0;$i<$days;$i++){$h=$i===$days-1?round($left,2):$per;$left-=$h;if($h>0)$entries[]=['workDate'=>$start->modify("+$i day")->format('Y-m-d'),'hours'=>$h,'description'=>mb_substr($notes,0,1000)];}
+        $t=$this->freelancerService()->submitTimesheet($o,$u,$role,$e['id'],['weekEnding'=>$end->format('Y-m-d'),'entries'=>$entries,'milestones'=>[],'notes'=>trim((string)$in['worker']).': '.$notes.' Rate R '.number_format($rate/100,2,'.','').'/h.']);
+        return ['freelancer.timesheet',(string)$t['id'],(string)($t['status']??'submitted'),['engagementId'=>$e['id'],'weekEnding'=>$end->format('Y-m-d'),'totalHours'=>round($hours,2),'hourlyRateZar'=>number_format($rate/100,2,'.',''),'valueZar'=>number_format(round($hours*$rate)/100,2,'.','')]];
+    }
+
+    private function freelancerDeliverable(string $o,string $u,string $role,array $in): array
+    {
+        $this->assertWrite($role);$e=$this->ownEngagement($o,$u);
+        $files=[];foreach((array)$in['evidenceReferences'] as $line){$line=trim((string)$line);if($line==='')continue;
+            if(preg_match('/\A(.+?)\s+(?:sha256:)?([a-f0-9]{64})\z/i',$line,$m)===1){$files[]=['storedFileId'=>null,'name'=>trim($m[1]),'sha256'=>strtolower($m[2])];continue;}
+            if(preg_match('/\A[a-f0-9]{32}\z/i',$line)===1){$s=$this->pdo->prepare("SELECT LOWER(HEX(id)) id,original_name,sha256 FROM stored_files WHERE id=UNHEX(:id) AND organisation_id=UNHEX(:o) AND deleted_at IS NULL");$s->execute(['id'=>strtolower($line),'o'=>$o]);$f=$s->fetch(PDO::FETCH_ASSOC);if(is_array($f)&&preg_match('/\A[a-f0-9]{64}\z/',(string)$f['sha256'])===1){$files[]=['storedFileId'=>$f['id'],'name'=>(string)$f['original_name'],'sha256'=>(string)$f['sha256']];continue;}}
+            throw new ToolException('deliverable_evidence_invalid');}
+        if($files===[])throw new ToolException('deliverable_evidence_invalid');
+        $today=(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('Y-m-d');if((string)$in['submittedOn']>$today)throw new ToolException('deliverable_date_future');
+        $title=trim((string)$in['reference']).' '.trim((string)$in['title']);
+        $d=$this->freelancerService()->submitDeliverable($o,$u,$role,$e['id'],['name'=>mb_substr($title,0,220),'description'=>'Deliverable '.trim((string)$in['reference']).' submitted on '.$in['submittedOn'].' for sign-off by '.trim((string)$in['supervisor']).'.','files'=>$files,'submissionNote'=>'Submitted for supervisor sign-off ('.trim((string)$in['supervisor']).').']);
+        $id=(string)($d['id']??$d['deliverable']['id']??'');
+        return ['freelancer.deliverable',$id,(string)($d['status']??$d['deliverable']['status']??'submitted'),['engagementId'=>$e['id'],'reference'=>trim((string)$in['reference']),'title'=>trim((string)$in['title']),'files'=>count($files),'supervisor'=>trim((string)$in['supervisor'])]];
+    }
+
+    private function aiReview(string $u,array $in): array
+    {
+        $map=['approve'=>'approved','approved'=>'approved','reject'=>'rejected','rejected'=>'rejected'];$decision=$map[strtolower(trim((string)$in['decision']))]??null;if($decision===null)throw new ToolException('ai_review_decision_invalid');
+        $today=(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('Y-m-d');if((string)$in['reviewedOn']>$today)throw new ToolException('ai_review_date_future');
+        $note=trim((string)$in['reviewNote']);if(mb_strlen($note)<10)throw new ToolException('ai_review_note_required');
+        $r=(new \Architex\Platform\Agent\AgentOrchestrationService($this->pdo))->decideApprovalAsPlatformReviewer($u,trim((string)$in['outputReference']),['decision'=>$decision,'reason'=>$note,'humanConfirmed'=>true]);
+        return ['agent.approval_gate',(string)$r['gate']['id'],(string)$r['gate']['status'],['messageDraftId'=>(string)$r['messageDraft']['id'],'messageDraftStatus'=>(string)$r['messageDraft']['status'],'externalDispatchPerformed'=>false]];
+    }
+
 }
