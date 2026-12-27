@@ -89,6 +89,9 @@ final class ToolboxSweepHttpTest extends MariaDbTestCase
 
     private function sample(string $field, string $type): mixed
     {
+        // rfi_response answers a real open RFI; rfi_generator runs earlier in the sweep with reference 'Synthetic reference'.
+        if ($field === 'rfiReference') return 'Synthetic reference';
+        if ($type === 'enum') return match ($field) { 'discipline' => 'architectural', 'priority' => 'medium', default => null };
         return match ($type) {
             'string' => 'Synthetic '.$field,
             'optional_string' => 'Synthetic '.$field,

@@ -21,13 +21,13 @@ final class StandaloneRemainingToolsTest extends MariaDbTestCase
         self::assertSame('/toolbox/standalone/rfi-generator',$registry->required('rfi_generator')->route);
         self::assertSame('/toolbox/standalone/workforce-timesheet',$registry->required('workforce_timesheet')->route);
 
-        $rfi=$engine->run($organisationId,$userId,'owner','rfi_generator',['reference'=>'RFI-MDB-1','subject'=>'Waterproofing termination','question'=>'Confirm the termination detail.','requiredBy'=>'2026-09-04','details'=>'Human-entered conflict between A-412 and specification section 7.'],['mode'=>'none'],false);
+        $rfi=$engine->run($organisationId,$userId,'owner','rfi_generator',['reference'=>'RFI-MDB-1','subject'=>'Waterproofing termination','discipline'=>'architectural','question'=>'Confirm the termination detail.','requiredBy'=>'2026-09-04','details'=>'Human-entered conflict between A-412 and specification section 7.'],['mode'=>'none'],false);
         self::assertSame('completed',$rfi['status']);self::assertSame('rfi',$rfi['output']['recordType']);self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/',$rfi['output']['recordChecksum']);self::assertCount(3,$engine->exports($organisationId,$userId,$rfi['id']));
 
         $timesheet=$engine->run($organisationId,$userId,'owner','workforce_timesheet',['employee'=>'MariaDB Worker','periodStart'=>'2026-08-24','periodEnd'=>'2026-08-30','regularHours'=>40,'overtimeHours'=>5,'hourlyRate'=>250],['mode'=>'external_reference','projectName'=>'External site','externalReference'=>'EXT-WF-1'],false);
         self::assertSame(1_187_500,$timesheet['output']['totalCents']);self::assertSame('EXT-WF-1',$timesheet['assignment']['externalReference']);self::assertSame(2,$engine->runCount($organisationId,$userId,'workforce_timesheet')+$engine->runCount($organisationId,$userId,'rfi_generator'));
 
-        try{$engine->run($organisationId,$userId,'owner','rfi_generator',['reference'=>'RFI-ISSUE','subject'=>'Must remain draft','question'=>'Question','requiredBy'=>'2026-09-04','details'=>'Human-entered details.'],['mode'=>'none'],true,'Attempt issue.');self::fail('Human-entered generic records must not be issue eligible.');}catch(ToolException$exception){self::assertSame('tool_output_not_issue_eligible',$exception->reason);}
+        try{$engine->run($organisationId,$userId,'owner','rfi_generator',['reference'=>'RFI-ISSUE','subject'=>'Must remain draft','discipline'=>'architectural','question'=>'Question','requiredBy'=>'2026-09-04','details'=>'Human-entered details.'],['mode'=>'none'],true,'Attempt issue.');self::fail('Human-entered generic records must not be issue eligible.');}catch(ToolException$exception){self::assertSame('tool_output_not_issue_eligible',$exception->reason);}
     }
 
     /** @return array{string,string} */

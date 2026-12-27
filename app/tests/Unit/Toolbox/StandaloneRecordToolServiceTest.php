@@ -20,7 +20,7 @@ final class StandaloneRecordToolServiceTest extends TestCase
 
     public function testRfiGeneratorBuildsAStableHumanEnteredDraft(): void
     {
-        $output=(new StandaloneRecordToolService())->calculate('rfi_generator',['reference'=>'RFI-017','subject'=>'Slab edge detail','question'=>'Confirm the required waterproofing termination.','requiredBy'=>'2026-09-04','details'=>'Drawing A-412 conflicts with specification section 7.']);
+        $output=(new StandaloneRecordToolService())->calculate('rfi_generator',['reference'=>'RFI-017','subject'=>'Slab edge detail','discipline'=>'structural','question'=>'Confirm the required waterproofing termination.','requiredBy'=>'2026-09-04','details'=>'Drawing A-412 conflicts with specification section 7.']);
         self::assertSame('rfi',$output['recordType']);self::assertSame('RFI-017',$output['reference']);self::assertSame('draft',$output['status']);self::assertTrue($output['humanEntered']);self::assertFalse($output['issueEligible']);self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/',$output['recordChecksum']);
     }
 

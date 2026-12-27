@@ -307,7 +307,7 @@ final readonly class AuthenticationKernelFactory
             new PermissionMiddleware(new PermissionService(), 'projects.read'),
             new PermissionMiddleware(new PermissionService(), 'projects.write'),
         ))->register($router);
-        $fees=new FeeCalculatorService($this->pdo);$complianceRules=new ComplianceRuleRegistry($this->pdo);$drawingCompliance=new DrawingComplianceService($this->pdo);$toolRegistry=(new ProductionToolRegistry($fees,new ComplianceCalculatorService($complianceRules),new EngineeringCalculatorService(),new StandaloneUtilityService(),new StandaloneRecordToolService(),$drawingCompliance))->create();
+        $fees=new FeeCalculatorService($this->pdo);$complianceRules=new ComplianceRuleRegistry($this->pdo);$drawingCompliance=new DrawingComplianceService($this->pdo);$toolRegistry=(new ProductionToolRegistry($fees,new ComplianceCalculatorService($complianceRules),new EngineeringCalculatorService(),new StandaloneUtilityService(),new StandaloneRecordToolService(),$drawingCompliance,new \Architex\Platform\Toolbox\ModuleToolActions($this->pdo,new SiteExecutionService($this->pdo),new VerificationService($this->pdo))))->create();
         (new ToolboxRoutes(new ToolboxController(new ToolboxEngine($this->pdo,$toolRegistry),$toolRegistry,$fees,new \Architex\Platform\Authorization\RoleToolAccess($this->pdo)),new PermissionMiddleware(new PermissionService(),'tools.use')))->register($router);
         (new DrawingComplianceRoutes(new DrawingComplianceController($drawingCompliance),new PermissionMiddleware(new PermissionService(),'tools.use'),new PermissionMiddleware(new PermissionService(),'tools.use')))->register($router);
         (new ComplianceRoutes(
