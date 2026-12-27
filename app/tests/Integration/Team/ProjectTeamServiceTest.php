@@ -37,6 +37,12 @@ final class ProjectTeamServiceTest extends MariaDbTestCase
         self::assertSame(['structure'],array_column($team,'discipline'));
         self::assertTrue($team[0]['communicationEligible']);
         self::assertSame([],$service->pendingForUser($professionalId));
+        // An accepted team member reads the team list (Message Centre), but still cannot change it.
+        self::assertSame(['structure'],array_column($service->list($organisationId,$projectId,$professionalId),'discipline'));
+        [$thirdOrganisation,$thirdId]=$this->seedUserTenant('team-third');
+        $this->seedVerifiedProfessional($thirdOrganisation,$thirdId,'engineer');
+        try{$service->invite($organisationId,$projectId,$professionalId,$thirdId,'services','Services engineer');self::fail('A team member must not invite others.');}
+        catch(TeamException $exception){self::assertSame('project_not_found',$exception->reason);}
     }
 
     public function testBlocksUnverifiedOrExpiredCandidatesAndCrossTenantReads(): void
