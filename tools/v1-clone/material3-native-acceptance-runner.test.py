@@ -8,10 +8,14 @@ spec = importlib.util.spec_from_file_location('runner', Path(__file__).with_name
 assert spec is not None and spec.loader is not None
 r = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r)
-SCRATCH = Path('E:/Hermes/home/cache/scratch')
-# All synthetic fixtures and inherited subprocess temp paths stay on E:.
+# Synthetic fixtures and inherited subprocess temp paths stay in one scratch root.
+# A777_TEST_SCRATCH overrides it; the original Windows scratch is used only where it exists.
+_os = __import__('os')
+_windows_scratch = Path('E:/Hermes/home/cache/scratch')
+SCRATCH = Path(_os.environ.get('A777_TEST_SCRATCH') or (_windows_scratch if _windows_scratch.is_dir() else tempfile.gettempdir()))
+SCRATCH.mkdir(parents=True, exist_ok=True)
 for key in ('TEMP', 'TMP', 'TMPDIR'):
-    __import__('os').environ[key] = str(SCRATCH)
+    _os.environ[key] = str(SCRATCH)
 tempfile.tempdir = str(SCRATCH)
 
 class SourceTests(unittest.TestCase):
@@ -60,7 +64,21 @@ class PredicateTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 r.require_native_verification(bad)
 
+class _ClockBeforeFixtureExpiry(__import__('datetime').datetime):
+    """The runner refuses to start after its fixture session expiry (2026-10-11 06:45 UTC).
+    These tests exercise lifecycle receipts, not expiry, so main() sees a time before it."""
+    @classmethod
+    def now(cls, tz=None):
+        return __import__('datetime').datetime(2026, 10, 1, tzinfo=__import__('datetime').timezone.utc)
+
 class CleanupTests(unittest.TestCase):
+    def setUp(self):
+        import datetime as _dt, types
+        clock = types.SimpleNamespace(datetime=_ClockBeforeFixtureExpiry, timezone=_dt.timezone)
+        patcher = patch.object(r, 'datetime', clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_timeout_continues_closes_and_publishes_failure(self):
         from unittest.mock import Mock
         import subprocess

@@ -74,6 +74,7 @@
     {"id": "dispute_resolution", "destination": "workspace-tools", "stage": "pay", "family": "review", "requiresProject": true},
     {"id": "site_instructions", "destination": "workspace-tools", "stage": "build", "family": "create", "requiresProject": true},
     {"id": "ncr_manager", "destination": "workspace-tools", "stage": "build", "family": "review", "requiresProject": true},
+    {"id": "ops_register", "destination": "workspace-tools", "stage": "build", "family": "administer", "requiresProject": false},
     {"id": "snag_manager", "destination": "workspace-tools", "stage": "close-out", "family": "review", "requiresProject": true},
     {"id": "fm_bridge", "destination": "workspace-tools", "stage": "close-out", "family": "administer", "requiresProject": true},
     {"id": "remote_desktop", "destination": "workspace-tools", "stage": "platform", "family": "administer", "requiresProject": false},

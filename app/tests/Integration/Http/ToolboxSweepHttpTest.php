@@ -76,6 +76,14 @@ final class ToolboxSweepHttpTest extends MariaDbTestCase
             } else {
                 $row['error'] = $run->json()['error']['code'] ?? substr($run->body(), 0, 120);
                 $row['needsGovernedInput'] = !$generic;
+                $expectedRule = self::REAL_MODULE_PRECONDITIONS[$id] ?? null;
+                if ($expectedRule !== null) {
+                    // Wired tools act on real module records; synthetic input must be refused with this exact rule, never a 5xx or another error.
+                    self::assertSame(422, $run->status(), $id.': '.$run->body());
+                    self::assertStringStartsWith($expectedRule, (string)$row['error'], $id.' rejected for an unexpected reason');
+                    $row['needsGovernedInput'] = true;
+                    $row['realModulePrecondition'] = $expectedRule;
+                }
             }
             $report[] = $row;
         }
@@ -86,6 +94,29 @@ final class ToolboxSweepHttpTest extends MariaDbTestCase
         $failedGeneric = array_values(array_filter($generic, static fn (array $r): bool => !in_array($r['status'], [200, 201], true)));
         self::assertSame([], $failedGeneric, 'Every tool with a plain input schema must run with valid input.');
     }
+
+    /**
+     * Tools wired into real modules (rounds 7 to 10) refuse synthetic input until the real record they act on exists.
+     * Each is run end to end with real records in its own test (Toolbox, SupplierProcurement, Freelancer and Agent tests)
+     * and in the browser check; here the sweep only proves the refusal is the expected business rule.
+     * @var array<string,string>
+     */
+    private const REAL_MODULE_PRECONDITIONS = [
+        'drawing_register' => 'document_issue_purpose_unrecognised',
+        'doc_control_issue' => 'transmittal_document_not_approved',
+        'cpd_standalone' => 'cpd_date_in_future',
+        'payment_dashboard' => 'payment_claim_not_found',
+        'material_procurement' => 'material_documents_required',
+        'payment_claim_builder' => 'commercial_baseline_required_for_claim',
+        'shop_drawing_submission' => 'shop_drawing_submission_type_invalid',
+        'package_scope_viewer' => 'procurement_package_not_found',
+        'snag_evidence_upload' => 'site_snag_not_found',
+        'catalogue_manager' => 'supplier_profile_not_found',
+        'quote_response' => 'supplier_profile_not_found',
+        'delivery_note' => 'delivery_po_not_found',
+        'freelancer_timesheet' => 'freelancer_engagement_not_found',
+        'deliverable_submission' => 'freelancer_engagement_not_found',
+    ];
 
     private function sample(string $field, string $type): mixed
     {

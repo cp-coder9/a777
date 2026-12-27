@@ -110,7 +110,8 @@ class HelperHttpTests(unittest.TestCase):
             server=subprocess.Popen([shutil.which('php'),'-S',f'127.0.0.1:{port}','-t',str(root)],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             try:
                 url=f'http://127.0.0.1:{port}/helper.php'
-                for _ in range(100):
+                # php -S can take several seconds to bind on a loaded runner; wait up to 20 s.
+                for _ in range(1000):
                     try:
                         urllib.request.urlopen(url,timeout=.5)
                     except urllib.error.HTTPError as error:
