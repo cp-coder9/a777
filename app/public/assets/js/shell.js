@@ -1226,7 +1226,8 @@ Native IFC geometry interpretation is unavailable.</textarea></label></div><div 
     const [projects, inbox, tools, sharedProjects] = await Promise.all([api.get('/projects'), api.get('/inbox'), api.get('/tools'), loadSharedProjects(session, membership.organisationId)]);
     // No projects in the active organisation, but the user is on a project team elsewhere (a subcontractor with no
     // own projects): open that organisation's workspace instead of an empty state that hides the shared project.
-    if (!projects.length && sharedProjects.length && window.ArchitexApi.setActiveOrganisation?.(sharedProjects[0].organisationId, sharedProjects[0].id)) { location.reload(); return; }
+    // An owner or admin who explicitly chose their own organisation stays in it, so its owner-only tools stay reachable.
+    if (!projects.length && sharedProjects.length && !(['owner','admin'].includes(membership.role) && localStorage.getItem('architex.activeOrganisationId') === membership.organisationId) && window.ArchitexApi.setActiveOrganisation?.(sharedProjects[0].organisationId, sharedProjects[0].id)) { location.reload(); return; }
     const preferred = window.ArchitexApi.preferredProject?.();
     const first = projects.find(item => item.id === preferred) || projects[0];
     window.__ARCHITEX_SHELL_STATE__ = Object.freeze({ session, projects:Object.freeze(projects), sharedProjects:Object.freeze(sharedProjects), inbox:Object.freeze(inbox), tools:window.ArchitexToolRegistry.reconcile(TOOLS, tools), selectedProjectId:first?.id || null });
