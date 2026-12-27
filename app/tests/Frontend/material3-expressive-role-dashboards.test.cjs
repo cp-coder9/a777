@@ -56,8 +56,9 @@ test('desktop and mobile command use real shell with explicitly synthetic transp
  assert.match(await page.locator('[data-role-dashboard]').innerText(),/Unavailable/);
  await page.evaluate(()=>renderAll());assert.equal(await page.locator('[data-role-dashboard]').count(),1);
  const guidance=await page.locator('[data-role-dashboard]').innerText();
- await page.locator('#productionRoleLens').selectOption('engineer');
- assert.equal(await page.locator('[data-role-dashboard]').innerText(),guidance,'presentation lens cannot change saved-profile authority or tools');
+ assert.equal(await page.locator('#productionRoleLens,#roleSwitch select').count(),0,'no presentation role picker in production');
+ await page.evaluate(()=>{if(typeof setRole==='function')setRole('engineer');});await page.waitForTimeout(300);
+ assert.equal(await page.locator('[data-role-dashboard]').innerText(),guidance,'setRole cannot change saved-profile authority or tools');
  const output=require('node:path').join(require('node:os').tmpdir(),'material3expressive-role-dashboards');fs.mkdirSync(output,{recursive:true});
  await page.screenshot({path:path.join(output,`command-${viewport.width}.png`),fullPage:true});
  assert.equal(await page.locator('[data-role-dashboard]').evaluate(e=>getComputedStyle(e).display),'grid');

@@ -11,12 +11,14 @@ DOCUMENT_ROOT = HOME + '/public_html/php.architex.co.za'
 RUNTIME_ROOT = HOME + '/public_html/.a777-runtime-active'
 TARGET_URL = 'https://php.architex.co.za'
 DATABASE = 'archite4_dev_rel1'
-# Checked against the live ledger on 2026-12-25: archite4_dev_rel1 has 69 applied
-# migrations up to 0070_toolbox_pdf_exports, all checksums match the repo. The
-# repo has 73, so 4 are pending (0071-0074). Update both numbers with evidence
+# Live ledger: on 2026-12-25 archite4_dev_rel1 had 69 applied up to 0070; the
+# approved PR #93 live deploy that day then ran 0071-0074, so live holds 73 up to
+# 0074_verification_revocation. The repo now has 74, so 1 is pending (0075).
+# The deploy-time check still compares these with the live ledger's own
+# pendingCount and refuses on any mismatch. Update both numbers with evidence
 # from the live ledger whenever migrations are added or live is migrated.
-EXPECTED_MANIFEST_COUNT = 73
-EXPECTED_PENDING_COUNT = 4
+EXPECTED_MANIFEST_COUNT = 74
+EXPECTED_PENDING_COUNT = 1
 
 
 def require(condition):

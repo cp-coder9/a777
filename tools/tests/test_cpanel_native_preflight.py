@@ -120,4 +120,4 @@ class LiveLedgerPinTests(unittest.TestCase):
     def test_pinned_counts_match_repo_manifest(self):
         manifest = p.migration_manifest(ROOT / 'app/database/migrations')
         self.assertEqual(len(manifest), p.EXPECTED_MANIFEST_COUNT)
-        self.assertEqual(sorted(manifest)[-p.EXPECTED_PENDING_COUNT:][0][:4], '0071')
+        self.assertEqual(sorted(manifest)[-p.EXPECTED_PENDING_COUNT:][0][:4], '0075')

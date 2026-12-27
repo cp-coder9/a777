@@ -3,34 +3,29 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {fixture}=require('./material3-expressive-brand.test.cjs');
 const output=require('node:path').join(require('node:os').tmpdir(),'material3expressive-foundation');
 async function hit(locator){assert.ok(await locator.evaluate(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&r.left>=0&&r.right<=innerWidth&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),'actual control must be visible and unobstructed');}
-test('390px header keeps role lens and right controls keyboard and pointer reachable',async t=>{
+// The demo role lens is removed in production by the chrome lock (role comes from the
+// saved server profile only), so the header must expose no role picker and keep the
+// real controls visible, hit-testable, keyboard reachable and inside the header.
+async function headerControls(page){return page.evaluate(()=>[...document.querySelector('.topbar').querySelectorAll('button,select')].filter(x=>!x.disabled&&x.getClientRects().length&&getComputedStyle(x).visibility!=='hidden').map(x=>x.id));}
+test('390px header has no role picker and keeps right controls keyboard and pointer reachable',async t=>{
  const {page,errors}=await fixture(t,{viewport:{width:390,height:1000}});
- const role=page.locator('#productionRoleLens');await role.focus();await hit(role);
+ assert.equal(await page.locator('#productionRoleLens,#roleSwitch select').count(),0,'no presentation role picker in production');
  assert.ok(await page.locator('.topbar').evaluate(e=>e.scrollWidth<=e.clientWidth),'header fits without hidden horizontal controls');
- await role.selectOption('engineer');assert.equal(await role.inputValue(),'engineer');
- await page.waitForTimeout(300);assert.equal(await page.evaluate(()=>document.activeElement.id),'productionRoleLens');await hit(role);
- const following=await role.evaluate(e=>{const controls=[...document.querySelector('.topbar').querySelectorAll('button,select')].filter(x=>!x.disabled&&x.getClientRects().length&&getComputedStyle(x).visibility!=='hidden');return controls.slice(controls.indexOf(e)+1).map(x=>x.id);});
- assert.ok(following.includes('wingmanTop'));assert.ok(following.includes('inspectToggle'));
- for(const id of following){await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),id);await hit(page.locator('#'+id));}
+ const controls=await headerControls(page);assert.ok(controls.includes('wingmanTop'));assert.ok(controls.includes('inspectToggle'));
+ await page.locator('#'+controls[0]).focus();await hit(page.locator('#'+controls[0]));
+ for(const id of controls.slice(1)){await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),id);await hit(page.locator('#'+id));}
  await page.locator('#inspectToggle').press('Enter');await page.locator('.inspect-close').click();
  assert.deepEqual(errors,[]);
 });
-for(const width of [750,760,768,800,801,825,849,850])test(`role lens visible, centre-hit and keyboard reachable ${width}px`,async t=>{
+for(const width of [750,760,768,800,801,825,849,850])test(`header controls visible, centre-hit and keyboard reachable without a role picker ${width}px`,async t=>{
  const {page,errors}=await fixture(t,{viewport:{width,height:1000},reducedMotion:'reduce'});
- const role=page.locator('#productionRoleLens');
- const measured=await role.evaluate(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e),parent=getComputedStyle(e.closest('#roleSwitch'));return {display:s.display,parentDisplay:parent.display,visibility:s.visibility,width:r.width,height:r.height,x:r.x,y:r.y};});
- t.diagnostic(JSON.stringify({width,lens:measured}));
- assert.ok(await role.isVisible(),`lens visible at ${width}: ${JSON.stringify(measured)}`);await hit(role);
- await page.locator('#navToggle').focus();let reached=false;
- for(let i=0;i<12;i++){await page.keyboard.press('Tab');if(await page.evaluate(()=>document.activeElement.id==='productionRoleLens')){reached=true;break;}}
- assert.ok(reached,'lens reachable through actual Tab navigation');await hit(role);
- await role.selectOption('engineer');await page.waitForTimeout(300);assert.equal(await role.inputValue(),'engineer');assert.equal(await page.evaluate(()=>document.activeElement.id),'productionRoleLens');await hit(role);
+ assert.equal(await page.locator('#productionRoleLens,#roleSwitch select').count(),0,'no presentation role picker in production');
+ const controls=await headerControls(page);t.diagnostic(JSON.stringify({width,controls}));
+ assert.ok(controls.includes('navToggle'));assert.ok(controls.includes('wingmanTop'));assert.ok(controls.includes('inspectToggle'));
+ await page.locator('#navToggle').focus();await hit(page.locator('#navToggle'));
+ for(const id of controls.slice(controls.indexOf('navToggle')+1)){await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),id);await hit(page.locator('#'+id));}
  assert.ok(await page.locator('.topbar').evaluate(e=>e.scrollWidth<=e.clientWidth),'header controls fit');assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no document overflow');
- const following=await role.evaluate(e=>{const controls=[...document.querySelector('.topbar').querySelectorAll('button,select')].filter(x=>!x.disabled&&x.getClientRects().length&&getComputedStyle(x).visibility!=='hidden');return controls.slice(controls.indexOf(e)+1).map(x=>x.id);});
- assert.ok(following.includes('wingmanTop'));assert.ok(following.includes('inspectToggle'));
- for(const id of following){await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),id);await hit(page.locator('#'+id));}
- if(width<=850)assert.ok(await role.evaluate(e=>e.getBoundingClientRect().top>document.querySelector('#navToggle').getBoundingClientRect().bottom),'lens occupies second header row');
- fs.mkdirSync(output,{recursive:true});await page.screenshot({path:`${output}/shell-${width}-role-lens.png`});assert.deepEqual(errors,[]);
+ fs.mkdirSync(output,{recursive:true});await page.screenshot({path:`${output}/shell-${width}-header.png`});assert.deepEqual(errors,[]);
 });
 test('1600px side panes constrain actual datum into bounded hit-testable grid cards',async t=>{
  const {page,errors}=await fixture(t,{viewport:{width:1600,height:1000},reducedMotion:'reduce'});
@@ -90,15 +85,14 @@ test('2400px wide datum preserves positioned coordinates and actual hit targets 
  assert.deepEqual(errors,[]);fs.mkdirSync(output,{recursive:true});await page.screenshot({path:`${output}/shell-2400-wide-datum.png`});
  t.diagnostic(JSON.stringify({viewport:{width:2400,height:1000},main,contentWidth,cards:coordinates}));
 });
-for(const render of ['renderAll','renderMain'])test(`${render} preserves unrelated active control and input without role-lens focus theft`,async t=>{
+for(const render of ['renderAll','renderMain'])test(`${render} preserves unrelated active control and input and re-creates no role picker`,async t=>{
  const {page,errors}=await fixture(t);
  // A real persistent shell control and an explicitly test-only input outside replaced render regions.
  await page.locator('body').evaluate(e=>e.insertAdjacentHTML('beforeend','<input id="foundation-unrelated-focus" aria-label="Test-only unrelated input" style="position:fixed;left:100px;bottom:10px;z-index:9999" value="preserve selection">'));
  for(const selector of ['#feedbackFab','#foundation-unrelated-focus']){
   const control=page.locator(selector);await control.focus();await hit(control);
   const result=await page.evaluate(({selector,render})=>{const active=document.querySelector(selector),lens=document.querySelector('#productionRoleLens');if(active.tagName==='INPUT')active.setSelectionRange(2,7);window[render]();return {same:document.activeElement===active,connected:active.isConnected,lensConnected:!!document.querySelector('#productionRoleLens')?.isConnected,lensReplaced:document.querySelector('#productionRoleLens')!==lens,selection:active.tagName==='INPUT'?[active.selectionStart,active.selectionEnd]:null};},{selector,render});
-  assert.ok(result.same,`${render} must not steal ${selector} focus`);assert.ok(result.connected);assert.ok(result.lensConnected);
-  if(render==='renderAll')assert.ok(result.lensReplaced,'renderAll actually replaces the role lens');
+  assert.ok(result.same,`${render} must not steal ${selector} focus`);assert.ok(result.connected);assert.equal(result.lensConnected,false,'no role picker is re-created by a render');
   if(selector.includes('unrelated'))assert.deepEqual(result.selection,[2,7]);
   await page.waitForTimeout(300);assert.equal(await page.evaluate(()=>document.activeElement.id),selector.slice(1));
  }

@@ -279,10 +279,14 @@
       }
       if (typeof state === 'object') { const role = authenticatedRole(context.getState()); if (state.role !== role) state.role = role; }
     }
-    const observer = new MutationObserver(() => { if (document.querySelector('#roleSwitch') || (!platformAdmin() && document.querySelector('#godModeToggle'))) reconcile(); });
-    observer.observe(document.body, { childList: true, subtree: true });
+    const Observer = global.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null);
+    const observer = Observer ? new Observer(() => { if (document.querySelector('#roleSwitch') || (!platformAdmin() && document.querySelector('#godModeToggle'))) reconcile(); }) : null;
+    if (observer && document.body) observer.observe(document.body, { childList: true, subtree: true });
+    // Remove the demo role picker in the same tick a render re-creates it, not one observer tick later.
+    const originalRenderAll = global.renderAll;
+    if (typeof originalRenderAll === 'function') global.renderAll = function (...args) { const result = originalRenderAll.apply(this, args); reconcile(); return result; };
     context.subscribe?.(reconcile); reconcile();
-    return { reconcile, restore() { observer.disconnect(); global.toggleGodMode = originalToggle; global.openGlobal = originalGlobal; global.setRole = originalSetRole; } };
+    return { reconcile, restore() { observer?.disconnect(); if (typeof originalRenderAll === 'function') global.renderAll = originalRenderAll; global.toggleGodMode = originalToggle; global.openGlobal = originalGlobal; global.setRole = originalSetRole; } };
   }
   async function installProduction(context) {
     // Production metadata belongs in the adapter layer, never in immutable reference scripts.
