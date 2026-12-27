@@ -40,4 +40,23 @@ final class StandaloneRecordToolServiceTest extends TestCase
             try{$service->calculate($id,$input);self::fail('Invalid standalone record input must fail.');}catch(ToolException$exception){self::assertContains($exception->reason,['unknown_tool','invalid_tool_input']);}
         }
     }
+    public function testDocumentToolsReturnTheRealOutputDocument(): void
+    {
+        $s=new StandaloneRecordToolService();
+        $reg=$s->calculate('drawing_register',['registerTitle'=>'Council set','drawingNumbers'=>['A-001 | Site plan | 1:200 | A1','A-101 | Ground floor plan'],'revision'=>'P01','issueStatus'=>'For submission']);
+        self::assertSame('drawing_register',$reg['document']['type']);
+        self::assertSame([['1','A-001','Site plan','1:200','A1','P01','For submission'],['2','A-101','Ground floor plan','NTS','-','P01','For submission']],$reg['document']['sections'][0]['rows']);
+        $tr=$s->calculate('doc_control_issue',['issueNumber'=>'TR-7','recipients'=>['Thabo | Client | 1 x PDF','Engineer'],'documents'=>['A-001 | Site plan | P01','A-101'],'purpose'=>'For construction']);
+        self::assertSame('Issue TR-7: 2 documents to 2 recipients',$tr['document']['headline']);
+        self::assertSame(['Engineer','-','1 x PDF'],$tr['document']['sections'][1]['rows'][1]);
+        self::assertCount(2,$tr['document']['sections'][2]['rows']);
+        $cl=$s->calculate('freelancer_resource_centre',['checklistTitle'=>'Onboarding','items'=>['Sign NDA | Freelancer | First','Review | Architect |'],'notes'=>'Ask first.']);
+        self::assertSame(['2','Review','Architect','','☐'],$cl['document']['sections'][0]['rows'][1]);
+        $cpd=$s->calculate('cpd_standalone',['activityTitle'=>'XA update','provider'=>'SAIA','completedOn'=>'2026-11-20','hours'=>3.5,'reflection'=>'Useful.']);
+        self::assertSame('3.5 hours logged for XA update',$cpd['document']['headline']);
+        foreach(['technical_brief'=>['title'=>'Brief','scope'=>'Scope','assumptions'=>['a'],'exclusions'=>['b'],'deliverables'=>['c','d']],'rfi_response'=>['rfiReference'=>'RFI-1','responseReference'=>'RSP-1','response'=>'Use type PL lintel.','respondedOn'=>'2026-12-28']] as$id=>$in){$o=$s->calculate($id,$in);self::assertNotEmpty($o['document']['sections']);self::assertNotEmpty($o['document']['headline']);}
+        self::assertSame(['a','b','c'],StandaloneRecordToolService::columns('a | b | c',3));
+        self::assertSame(['a','b | c'],StandaloneRecordToolService::columns('a | b | c',2));
+        self::assertSame(['a','',''],StandaloneRecordToolService::columns('a',3));
+    }
 }
