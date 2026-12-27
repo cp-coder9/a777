@@ -32,6 +32,7 @@ final class ModuleToolActionsRound7Test extends MariaDbTestCase
         $run=$this->engine->run($o,$u,'owner','drawing_register',['registerTitle'=>'Ground floor set','drawingNumbers'=>['A-101','A-102'],'revision'=>'C','issueStatus'=>'Issued for construction'],$a,false);
         self::assertSame('documents.drawing_register',$run['output']['moduleRecord']['module']);self::assertFalse($run['output']['advisoryOnly']);
         self::assertSame(2,(int)$this->pdo->query("SELECT COUNT(*) FROM drawing_register_entries WHERE project_id=UNHEX('$p') AND drawing_number IN ('A-101','A-102') AND issue_purpose='for_construction'")->fetchColumn());
+        $this->assertReason('drawing_number_already_registered',fn()=>$this->engine->run($o,$u,'owner','drawing_register',['registerTitle'=>'Dup','drawingNumbers'=>['A-102','A-103'],'revision'=>'D','issueStatus'=>'Issued for construction'],$a,false));
         self::assertSame(2,(int)$this->pdo->query("SELECT COUNT(*) FROM controlled_documents WHERE project_id=UNHEX('$p') AND document_type='drawing'")->fetchColumn());
         $id=$run['output']['moduleRecord']['id'];
         self::assertSame(1,(int)$this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE action='toolbox.module_action' AND subject_id=UNHEX('$id')")->fetchColumn());
@@ -100,6 +101,29 @@ final class ModuleToolActionsRound7Test extends MariaDbTestCase
         $d=$run['output']['moduleRecord']['data'];
         self::assertSame(1,$d['openSnags']);self::assertSame('construction_execution',$d['phase']);
         self::assertSame(1,(int)$this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE action='project.progress_viewed' AND subject_id=UNHEX('$p')")->fetchColumn());
+    }
+
+    public function testSnagEvidenceMarksAllocatedSnagReadyAndFeeTariffCreatesSource(): void
+    {
+        [$o,$u,$p]=$this->tenant('w7-snag');$a=['mode'=>'internal_project','projectId'=>$p];
+        $run=$this->engine->run($o,$u,'owner','snag_creator',['reference'=>'SN-E','location'=>'Stair 2','description'=>'Loose rail','priority'=>'high','dueDate'=>'2027-01-20','responsibleParty'=>'Steel contractor'],$a,false);
+        $sid=$run['output']['moduleRecord']['id'];$ev=['snagReference'=>'SN-E','evidenceReferences'=>['Photo of fixed rail'],'completedOn'=>'2027-01-10','completionStatement'=>'Rail refixed']; 
+        $this->assertReason('site_snag_not_allocated',fn()=>$this->engine->run($o,$u,'owner','snag_evidence_upload',$ev,$a,false));
+        (new SiteExecutionService($this->pdo))->allocateSnag($o,$u,'owner',$sid,['responsibleParty'=>'Steel contractor','dueAt'=>'2027-01-20T17:00:00Z','humanConfirmed'=>true]);
+        $done=$this->engine->run($o,$u,'owner','snag_evidence_upload',$ev,$a,false);
+        self::assertSame('ready_for_reinspection',$this->pdo->query("SELECT status FROM site_snags WHERE id=UNHEX('$sid')")->fetchColumn());
+        self::assertSame(1,(int)$this->pdo->query("SELECT COUNT(*) FROM site_field_evidence WHERE project_id=UNHEX('$p')")->fetchColumn());
+        $this->assertReason('site_snag_not_found',fn()=>$this->engine->run($o,$u,'owner','snag_evidence_upload',['snagReference'=>'NOPE']+$ev,$a,false));
+
+        $t=$this->engine->run($o,$u,'owner','fee_tariff_editor',['tariffName'=>'Architect tariff 2027','profession'=>'Architect','effectiveDate'=>'2027-01-01','basePercent'=>8.5,'notes'=>'Test'],['mode'=>'none'],false);
+        $fid=$t['output']['moduleRecord']['id'];
+        self::assertSame('architect',$this->pdo->query("SELECT profession FROM fee_source_versions WHERE id=UNHEX('$fid')")->fetchColumn());
+        self::assertSame('draft',$this->pdo->query("SELECT status FROM fee_calculator_definitions WHERE source_version_id=UNHEX('$fid')")->fetchColumn());
+        $t2=$this->engine->run($o,$u,'owner','fee_tariff_editor',['tariffName'=>'Architect tariff 2027 rev','profession'=>'Architect','effectiveDate'=>'2027-02-01','basePercent'=>9,'notes'=>'Second version'],['mode'=>'none'],false);
+        self::assertSame('2',(string)$this->pdo->query("SELECT COUNT(*) FROM fee_calculator_definitions WHERE profession='architect' AND organisation_id=UNHEX('$o')")->fetchColumn());
+        $this->assertReason('invalid_fee_profession',fn()=>$this->engine->run($o,$u,'owner','fee_tariff_editor',['tariffName'=>'Bad','profession'=>'Plumber','effectiveDate'=>'2027-01-01','basePercent'=>5,'notes'=>'Bad profession check'],['mode'=>'none'],false));
+        $m=$this->member($o,'w7-fee-member','member');
+        $this->assertReason('fee_admin_required',fn()=>$this->engine->run($o,$m,'member','fee_tariff_editor',['tariffName'=>'Member','profession'=>'architect','effectiveDate'=>'2027-01-01','basePercent'=>5,'notes'=>'Member check'],['mode'=>'none'],false),true);
     }
 
     private function assertReason(string $reason,callable $call,bool $prefixOnly=false): void

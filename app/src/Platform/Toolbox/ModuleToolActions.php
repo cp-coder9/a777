@@ -24,7 +24,7 @@ use PDO;
  */
 final readonly class ModuleToolActions
 {
-    public const WIRED = ['rfi_generator','rfi_response','snag_creator','user_verification_console','audit_trail_viewer','payment_claim_builder','drawing_register','brief_wizard','technical_brief','warranty_upload','shop_drawing_submission','doc_control_issue','payment_dashboard','progress_viewer','cad_upload_check'];
+    public const WIRED = ['rfi_generator','rfi_response','snag_creator','user_verification_console','audit_trail_viewer','payment_claim_builder','drawing_register','brief_wizard','technical_brief','warranty_upload','shop_drawing_submission','doc_control_issue','payment_dashboard','progress_viewer','cad_upload_check','snag_evidence_upload','fee_tariff_editor'];
     public const RFI_DISCIPLINES = ['architectural','structural','civil','electrical','mechanical','quantity_surveying'];
     public const SNAG_PRIORITIES = ['low','medium','high','critical'];
     public const VERIFICATION_KINDS = ['professional_registration','company_document','insurance_compliance','contractor_supplier_compliance'];
@@ -64,14 +64,17 @@ final readonly class ModuleToolActions
                 'payment_dashboard'=>$this->paymentStatus($organisationId,$this->projectId($context),$in),
                 'progress_viewer'=>$this->projectProgress($organisationId,$userId,$this->projectId($context),$in),
                 'cad_upload_check'=>$this->checkCad($organisationId,$this->projectId($context),$in),
+                'snag_evidence_upload'=>$this->snagEvidence($organisationId,$userId,$role,$this->projectId($context),$in),
+                'fee_tariff_editor'=>$this->feeTariff($organisationId,$userId,$role,$in),
                 default=>throw new ToolException('unknown_tool'),
             };
         }catch(ToolException $e){throw $e;}
         catch(SiteExecutionException $e){throw new ToolException($e->getMessage());}
         catch(TrustException $e){throw new ToolException($e->getMessage());}
-        catch(\Architex\Platform\Finance\CommercialControlException|\Architex\Platform\Documents\DocumentException|\Architex\Platform\Brief\BriefException $e){throw new ToolException($e->getMessage());}
+        catch(\Architex\Platform\Fees\FeeException|\Architex\Platform\Finance\CommercialControlException|\Architex\Platform\Documents\DocumentException|\Architex\Platform\Brief\BriefException $e){throw new ToolException($e->getMessage());}
         [$module,$recordId,$status,$data]=$result;
         if($recordId!==null)(new AuditService($this->pdo))->append($organisationId,$userId,'toolbox.module_action','tool_module_record',$recordId,['toolId'=>$toolId,'module'=>$module,'status'=>$status]);
+        else{$a=$context['assignment']??[];$subject=is_array($a)&&is_string($a['projectId']??null)&&$a['projectId']!==''?strtolower($a['projectId']):$organisationId;(new AuditService($this->pdo))->append($organisationId,$userId,'toolbox.module_read','tool_module_read',$subject,['toolId'=>$toolId,'module'=>$module,'status'=>$status]);}
         $record['status']=$status;$record['advisoryOnly']=false;
         $record['moduleRecord']=['module'=>$module,'id'=>$recordId,'status'=>$status,'data'=>$data];
         $record['limitations']='This run wrote to (or read from) the '.$module.' module. The module record is the source of truth; this tool run is the audit link to it.';
@@ -203,6 +206,7 @@ final readonly class ModuleToolActions
         $purpose=$this->purpose((string)$in['issueStatus']);$docs=new \Architex\Platform\Documents\DocumentService($this->pdo);$created=[];
         $numbers=array_values(array_unique(array_filter(array_map('trim',$in['drawingNumbers']),fn($x)=>$x!=='')));
         if($numbers===[]||count($numbers)>50)throw new ToolException('invalid_tool_input');
+        $ph=implode(',',array_fill(0,count($numbers),'?'));$dup=$this->pdo->prepare("SELECT drawing_number FROM drawing_register_entries WHERE organisation_id=UNHEX(?) AND project_id=UNHEX(?) AND status<>'superseded' AND drawing_number IN ($ph) LIMIT 1");$dup->execute(array_merge([$o,$projectId],$numbers));if($dup->fetchColumn()!==false)throw new ToolException('drawing_number_already_registered');
         foreach($numbers as $n){$d=$docs->create($o,$u,$role,['projectId'=>$projectId,'title'=>mb_substr($in['registerTitle'].' '.$n,0,220),'documentType'=>'drawing','discipline'=>'architectural','issuePurpose'=>$purpose,'revisionCode'=>mb_substr((string)$in['revision'],0,40),'notes'=>'Registered from the Drawing Register tool.','drawing'=>['drawingNumber'=>$n,'sheetType'=>'general','scale'=>null]]);$created[]=['drawingNumber'=>$n,'documentId'=>$d['documentId'],'revisionId'=>$d['id'],'revisionCode'=>$d['revisionCode'],'status'=>$d['status']];}
         return['documents.drawing_register',(string)($created[0]['documentId']??''),'registered',['drawings'=>$created,'issuePurpose'=>$purpose]];
     }
@@ -302,5 +306,32 @@ final readonly class ModuleToolActions
         if($rows===[])throw new ToolException('invalid_tool_input');
         $problems=count(array_filter($rows,fn($r)=>$r['issues']!==[]));
         return['documents.cad_check',null,$problems===0?'all_found':'issues_found',['checked'=>count($rows),'found'=>$found,'withIssues'=>$problems,'results'=>$rows,'scope'=>$in['checkScope']]];
+    }
+
+    /** @param array<string,mixed> $in @return array{string,?string,string,array<string,mixed>} */
+    private function snagEvidence(string $o,string $u,string $role,string $projectId,array $in): array
+    {
+        $ref=trim((string)$in['snagReference']);if($ref==='')throw new ToolException('invalid_tool_input');
+        $s=$this->pdo->prepare("SELECT LOWER(HEX(id)) id,status FROM site_snags WHERE organisation_id=UNHEX(:o) AND project_id=UNHEX(:p) AND (description LIKE :pre OR location_label=:loc) ORDER BY created_at DESC LIMIT 2");
+        $s->execute(['o'=>$o,'p'=>$projectId,'pre'=>addcslashes($ref,'%_\\').': %','loc'=>$ref]);$rows=$s->fetchAll(PDO::FETCH_ASSOC);
+        if($rows===[])throw new ToolException('site_snag_not_found');if(count($rows)>1)throw new ToolException('site_snag_reference_ambiguous');
+        if($rows[0]['status']!=='allocated')throw new ToolException('site_snag_not_allocated');
+        $lines=array_values(array_filter(array_map('trim',$in['evidenceReferences']),fn($x)=>$x!==''));if($lines===[]||count($lines)>20)throw new ToolException('site_snag_evidence_invalid');
+        $ids=[];foreach($lines as $l){$e=$this->site->captureEvidence($o,$u,$role,$projectId,['evidenceType'=>'photo','title'=>mb_substr($l,0,220),'capturedAt'=>$in['completedOn'].'T12:00:00Z','popiaClassification'=>'project_team','humanConfirmed'=>true]);$ids[]=(string)$e['id'];}
+        $r=$this->site->markSnagReady($o,$u,$role,$rows[0]['id'],['evidenceIds'=>$ids,'humanConfirmed'=>true,'reason'=>mb_substr((string)$in['completionStatement'],0,1000)]);
+        return['site.snag',$rows[0]['id'],(string)($r['status']??'ready_for_reinspection'),['snag'=>$r,'evidenceIds'=>$ids]];
+    }
+
+    /** @param array<string,mixed> $in @return array{string,?string,string,array<string,mixed>} */
+    private function feeTariff(string $o,string $u,string $role,array $in): array
+    {
+        $profession=strtolower(trim(preg_replace('/[^a-z]+/i','_',(string)$in['profession'])??'','_'));
+        $alias=['qs'=>'quantity_surveyor','cpm'=>'construction_project_manager','project_manager'=>'construction_project_manager','planner'=>'town_planner'];$profession=$alias[$profession]??$profession;
+        $pct=(float)$in['basePercent'];if($pct<=0||$pct>30)throw new ToolException('fee_tariff_percent_invalid');
+        $src=(new \Architex\Platform\Fees\FeeCalculatorService($this->pdo))->createSource($o,$u,$role,['profession'=>$profession,'body'=>'Architex platform tariff','title'=>mb_substr(trim((string)$in['tariffName']),0,255),'effectiveDate'=>$in['effectiveDate'],'sourceUrl'=>null,'metadata'=>['basePercent'=>$pct,'notes'=>mb_substr((string)$in['notes'],0,2000),'enteredVia'=>'fee_tariff_editor']]);
+        $n=$this->pdo->prepare('SELECT COUNT(*) FROM fee_calculator_definitions WHERE organisation_id=UNHEX(:o) AND profession=:p');$n->execute(['o'=>$o,'p'=>$profession]);$version='1.'.(int)$n->fetchColumn().'.0';
+        $def=(new \Architex\Platform\Fees\FeeCalculatorService($this->pdo))->createDefinition($o,$u,$role,['profession'=>$profession,'name'=>mb_substr(trim((string)$in['tariffName']),0,180),'version'=>$version,'formulaType'=>'percentage_of_cost','sourceVersionId'=>(string)$src['id'],'configuration'=>['percentage'=>round($pct/100,6),'vatRate'=>0.15,'complexities'=>['normal'=>1],'categories'=>['standard'=>1],'stages'=>[['id'=>'all','name'=>'All selected professional services','weight'=>1]]]]);
+        $src['definitionId']=$def['id']??null;$src['definitionStatus']=$def['status']??'draft';
+        return['fees.source_version',(string)($src['id']??''),(string)($src['status']??'unverified'),$src];
     }
 }
