@@ -24,7 +24,7 @@ use PDO;
  */
 final readonly class ModuleToolActions
 {
-    public const WIRED = ['plant_register','workforce_timesheet','tender_bid_bench','soft_cost_estimator','proposal_comparison','cpd_standalone','freelancer_resource_centre','admin_governance','payment_rate_config','rfi_generator','rfi_response','snag_creator','user_verification_console','audit_trail_viewer','payment_claim_builder','drawing_register','brief_wizard','technical_brief','warranty_upload','shop_drawing_submission','doc_control_issue','payment_dashboard','progress_viewer','cad_upload_check','snag_evidence_upload','fee_tariff_editor'];
+    public const WIRED = ['material_procurement','package_scope_viewer','plant_register','workforce_timesheet','tender_bid_bench','soft_cost_estimator','proposal_comparison','cpd_standalone','freelancer_resource_centre','admin_governance','payment_rate_config','rfi_generator','rfi_response','snag_creator','user_verification_console','audit_trail_viewer','payment_claim_builder','drawing_register','brief_wizard','technical_brief','warranty_upload','shop_drawing_submission','doc_control_issue','payment_dashboard','progress_viewer','cad_upload_check','snag_evidence_upload','fee_tariff_editor'];
     public const RFI_DISCIPLINES = ['architectural','structural','civil','electrical','mechanical','quantity_surveying'];
     public const SNAG_PRIORITIES = ['low','medium','high','critical'];
     public const VERIFICATION_KINDS = ['professional_registration','company_document','insurance_compliance','contractor_supplier_compliance'];
@@ -66,6 +66,8 @@ final readonly class ModuleToolActions
                 'cad_upload_check'=>$this->checkCad($organisationId,$this->projectId($context),$in),
                 'snag_evidence_upload'=>$this->snagEvidence($organisationId,$userId,$role,$this->projectId($context),$in),
                 'fee_tariff_editor'=>$this->feeTariff($organisationId,$userId,$role,$in),
+                'material_procurement'=>$this->materialPackage($organisationId,$userId,$role,$this->projectId($context),$in),
+                'package_scope_viewer'=>$this->packageScope($organisationId,$userId,$this->projectId($context),$in),
                 'plant_register'=>$this->plantItem($organisationId,$userId,$role,$this->projectId($context),$in),
                 'workforce_timesheet'=>$this->workforceTimesheet($organisationId,$userId,$role,$this->projectId($context),$in),
                 'tender_bid_bench'=>$this->tenderBid($organisationId,$userId,$role,$this->projectId($context),$in),
@@ -80,7 +82,7 @@ final readonly class ModuleToolActions
         }catch(ToolException $e){throw $e;}
         catch(SiteExecutionException $e){throw new ToolException($e->getMessage());}
         catch(TrustException $e){throw new ToolException($e->getMessage());}
-        catch(\Architex\Platform\ModuleRecords\ModuleRecordException|\Architex\Platform\Fees\FeeException|\Architex\Platform\Finance\CommercialControlException|\Architex\Platform\Documents\DocumentException|\Architex\Platform\Brief\BriefException $e){throw new ToolException($e->getMessage());}
+        catch(\Architex\Platform\Procurement\ProcurementException|\Architex\Platform\ModuleRecords\ModuleRecordException|\Architex\Platform\Fees\FeeException|\Architex\Platform\Finance\CommercialControlException|\Architex\Platform\Documents\DocumentException|\Architex\Platform\Brief\BriefException $e){throw new ToolException($e->getMessage());}
         [$module,$recordId,$status,$data]=$result;
         if($recordId!==null)(new AuditService($this->pdo))->append($organisationId,$userId,'toolbox.module_action','tool_module_record',$recordId,['toolId'=>$toolId,'module'=>$module,'status'=>$status]);
         else{$a=$context['assignment']??[];$subject=is_array($a)&&is_string($a['projectId']??null)&&$a['projectId']!==''?strtolower($a['projectId']):$organisationId;(new AuditService($this->pdo))->append($organisationId,$userId,'toolbox.module_read','tool_module_read',$subject,['toolId'=>$toolId,'module'=>$module,'status'=>$status]);}
@@ -441,5 +443,29 @@ final readonly class ModuleToolActions
         if($in['effectiveDate']<(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('Y-m-d'))throw new ToolException('payment_rate_effective_date_past');
         if(mb_strlen(trim((string)$in['reason']))<10)throw new ToolException('invalid_tool_input');
         return $this->register($o,$u,null,'payment_rate_configs',(string)$in['configName'],null,'Proposed platform fee '.$pf.'% and escrow fee '.$ef.'% from '.$in['effectiveDate'].'. Needs a second platform admin to approve. Reason: '.$in['reason'],['platformFeePercent'=>$pf,'escrowFeePercent'=>$ef,'effectiveDate'=>(string)$in['effectiveDate'],'reason'=>mb_substr((string)$in['reason'],0,2000)],(string)$in['effectiveDate']);
+    }
+
+    /** Material list becomes a real draft RFQ procurement package on the project. */
+    private function materialPackage(string $o,string $u,string $role,string $projectId,array $in): array
+    {
+        $this->assertWrite($role);
+        $items=array_values(array_filter(array_map('trim',(array)$in['items']),static fn($x)=>$x!==''));if($items===[]||count($items)>200)throw new ToolException('invalid_tool_input');
+        $budget=$this->cents($in['budget']);if($budget<=0)throw new ToolException('invalid_tool_input');
+        $today=(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('Y-m-d');if((string)$in['requiredBy']<=$today)throw new ToolException('material_required_by_past');
+        $q=$this->pdo->prepare("SELECT LOWER(HEX(r.id)) FROM controlled_documents d JOIN document_revisions r ON r.id=d.current_revision_id WHERE d.organisation_id=UNHEX(:o) AND d.project_id=UNHEX(:p) AND r.status='approved' ORDER BY r.created_at DESC LIMIT 10");$q->execute(['o'=>$o,'p'=>$projectId]);$docs=$q->fetchAll(PDO::FETCH_COLUMN);
+        if($docs===[])throw new ToolException('material_documents_required');
+        $pr=$this->pdo->prepare('SELECT municipality,project_name FROM projects WHERE id=UNHEX(:p) AND organisation_id=UNHEX(:o)');$pr->execute(['p'=>$projectId,'o'=>$o]);$proj=$pr->fetch(PDO::FETCH_ASSOC);if(!is_array($proj))throw new ToolException('project_not_found');
+        $number='MAT-'.(new DateTimeImmutable('now',new DateTimeZone('Africa/Johannesburg')))->format('ymd-His');
+        $pkg=(new \Architex\Platform\Procurement\ProcurementService($this->pdo,new \Architex\Platform\Procurement\ProcurementScopeClassifier()))->createPackage($o,$u,$role,$projectId,['packageNumber'=>$number,'title'=>mb_substr(trim((string)$in['listTitle']),0,220),'procurementType'=>'supplier','procurementNeed'=>mb_substr(trim((string)$in['listTitle']),0,500),'procurementMethod'=>'rfq','methodReason'=>'Material list raised from the toolbox; suppliers quote per line.','scopeSummary'=>"Materials:\n- ".implode("\n- ",$items),'estimatedValueZar'=>round($budget/100,2),'complexity'=>'low','urgency'=>'normal','province'=>'Gauteng','location'=>mb_substr((string)($proj['municipality']?:$proj['project_name']),0,220),'requiredTrades'=>[],'requiredSpecialists'=>[],'requiredReturnables'=>['Priced quotation per line','Delivery lead time'],'evaluationCriteria'=>['price'=>60,'lead_time'=>25,'returnables'=>15],'documentRevisionIds'=>$docs,'municipalReadinessScore'=>0,'deadlineAt'=>$in['requiredBy'].'T17:00:00+02:00']);
+        return['procurement.package',(string)$pkg['id'],(string)$pkg['status'],['packageNumber'=>$pkg['packageNumber'],'title'=>$pkg['title'],'lines'=>count($items),'estimatedValueZar'=>$pkg['estimatedValueZar'],'deadlineAt'=>$pkg['deadlineAt'],'documents'=>count($docs)]];
+    }
+    /** Reads the real procurement package scope by its number. */
+    private function packageScope(string $o,string $u,string $projectId,array $in): array
+    {
+        $q=$this->pdo->prepare('SELECT LOWER(HEX(id)) FROM procurement_packages WHERE organisation_id=UNHEX(:o) AND project_id=UNHEX(:p) AND package_number=:n LIMIT 1');$q->execute(['o'=>$o,'p'=>$projectId,'n'=>trim((string)$in['packageReference'])]);$id=$q->fetchColumn();
+        if(!is_string($id))throw new ToolException('procurement_package_not_found');
+        $pkg=(new \Architex\Platform\Procurement\ProcurementService($this->pdo,new \Architex\Platform\Procurement\ProcurementScopeClassifier()))->getPackage($o,$u,$id);
+        if(($pkg['projectId']??'')!==$projectId)throw new ToolException('procurement_package_not_found');
+        return['procurement.package_scope',null,'read',['packageId'=>$id,'packageNumber'=>$pkg['packageNumber'],'title'=>$pkg['title'],'status'=>$pkg['status'],'scopeSummary'=>$pkg['scopeSummary'],'procurementMethod'=>$pkg['procurementMethod'],'estimatedValueZar'=>$pkg['estimatedValueZar'],'requiredReturnables'=>$pkg['requiredReturnables'],'evaluationCriteria'=>$pkg['evaluationCriteria'],'deadlineAt'=>$pkg['deadlineAt'],'yourNotes'=>['scope'=>mb_substr((string)$in['scope'],0,1000),'deliverables'=>mb_substr((string)$in['deliverables'],0,1000),'paymentTerms'=>mb_substr((string)$in['paymentTerms'],0,500)]]];
     }
 }

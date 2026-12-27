@@ -96,6 +96,27 @@ final class ModuleToolActionsRound8RegistersTest extends MariaDbTestCase
         self::assertSame(1,$this->audits($o,'payment_rate_config'));
     }
 
+    public function testMaterialListBecomesProcurementPackageAndScopeReadsIt(): void
+    {
+        [$o,$u,$p]=$this->tenant('r8-proc');$a=['mode'=>'internal_project','projectId'=>$p];
+        $mat=['listTitle'=>'Roof sheeting and fixings','items'=>['IBR 0.53 sheeting 120 m2','Roof screws 2000'],'budget'=>85000,'requiredBy'=>'2030-02-01'];
+        $this->assertReason('material_documents_required',fn()=>$this->engine->run($o,$u,'owner','material_procurement',$mat,$a,false));
+        $docs=new \Architex\Platform\Documents\DocumentService($this->pdo);
+        $this->engine->run($o,$u,'owner','technical_brief',['title'=>'Roof spec','scope'=>'Roof','assumptions'=>['IBR'],'exclusions'=>['None'],'deliverables'=>['Roof plan']],$a,false);
+        $rev=$this->pdo->query("SELECT LOWER(HEX(current_revision_id)) FROM controlled_documents WHERE organisation_id=UNHEX('$o') LIMIT 1")->fetchColumn();
+        $docs->submitForReview($o,$u,'owner',$rev,'Ready');$docs->approve($o,$u,'owner',$rev,true,'Checked');
+        $r=$this->engine->run($o,$u,'owner','material_procurement',$mat,$a,false);
+        $pid=$r['output']['moduleRecord']['id'];
+        self::assertSame('procurement.package',$r['output']['moduleRecord']['module']);
+        self::assertSame('rfq',$this->pdo->query("SELECT procurement_method FROM procurement_packages WHERE id=UNHEX('$pid')")->fetchColumn());
+        $num=$this->pdo->query("SELECT package_number FROM procurement_packages WHERE id=UNHEX('$pid')")->fetchColumn();
+        $this->assertReason('material_required_by_past',fn()=>$this->engine->run($o,$u,'owner','material_procurement',['requiredBy'=>'2020-01-01']+$mat,$a,false));
+        $v=$this->engine->run($o,$u,'owner','package_scope_viewer',['packageReference'=>$num,'scope'=>'Roof','deliverables'=>'Sheets on site','paymentTerms'=>'30 days'],$a,false);
+        self::assertStringContainsString('IBR 0.53',$v['output']['moduleRecord']['data']['scopeSummary']);
+        $this->assertReason('procurement_package_not_found',fn()=>$this->engine->run($o,$u,'owner','package_scope_viewer',['packageReference'=>'NOPE-1','scope'=>'x','deliverables'=>'x','paymentTerms'=>'x'],$a,false));
+        self::assertSame('1',(string)$this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE organisation_id=UNHEX('$o') AND action='toolbox.module_read' AND JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.toolId'))='package_scope_viewer'")->fetchColumn());
+    }
+
     private function assertReason(string $reason,callable $call,bool $prefixOnly=false): void
     {
         try{$call();self::fail('Expected '.$reason);}catch(\PHPUnit\Framework\AssertionFailedError $e){throw $e;}catch(\Throwable $e){$got=property_exists($e,'reason')?(string)$e->reason:$e->getMessage();if($prefixOnly)self::assertNotSame('',$got,$reason.' got '.$got);else self::assertSame($reason,$got);}
