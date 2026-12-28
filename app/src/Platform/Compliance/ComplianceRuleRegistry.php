@@ -25,6 +25,25 @@ final readonly class ComplianceRuleRegistry
         return$this->get($organisationId,$stored);
     }
 
+    /**
+     * A new organisation must be able to run the XA tools and the refuse calculator without a manual install. When an
+     * owner or admin lists rule sources and a rule has no source at all, the review-required implementation seed is
+     * installed for it. The seed stays status review_required (shown on screen as such) until a verified source is
+     * loaded; organisations that already hold any source for a rule are left exactly as they are. Members are never
+     * given write access through this path.
+     */
+    public function ensureDefaultSeeds(string $organisationId,string $userId,string $role): void
+    {
+        if(!in_array($role,['owner','admin'],true))return;
+        $statement=$this->pdo->prepare("SELECT rule_key FROM compliance_rule_versions WHERE organisation_id=UNHEX(:organisation_id) AND rule_key IN ('sans_10400_xa','municipal_refuse') GROUP BY rule_key");
+        $statement->execute(['organisation_id'=>$organisationId]);
+        $present=array_map('strval',$statement->fetchAll(PDO::FETCH_COLUMN));
+        try{
+            if(!in_array('sans_10400_xa',$present,true))$this->ensureImplementationSeed($organisationId,$userId,$role);
+            if(!in_array('municipal_refuse',$present,true))$this->ensureRefuseImplementationSeed($organisationId,$userId,$role);
+        }catch(ComplianceException){}
+    }
+
     /** @return array<string,mixed> */
     public function ensureRefuseImplementationSeed(string $organisationId,string $userId,string $role): array
     {

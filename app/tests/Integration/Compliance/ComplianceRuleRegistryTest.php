@@ -90,6 +90,45 @@ final class ComplianceRuleRegistryTest extends MariaDbTestCase
     }
 
     /** @return array{string,string,string} */
+    /** Bug 3 (role@1 run): a new organisation must not need a manual seed install before XA or refuse tools work. */
+    public function testOwnerListingInstallsBothReviewRequiredSeedsOnceAndMemberNeverDoes(): void
+    {
+        [$organisationId,$ownerId,$memberId] = $this->seedTenant('autoseed');
+        $registry = new ComplianceRuleRegistry($this->pdo);
+
+        $registry->ensureDefaultSeeds($organisationId,$memberId,'member');
+        self::assertSame([],$registry->list($organisationId));
+
+        $registry->ensureDefaultSeeds($organisationId,$ownerId,'owner');
+        $listed = $registry->list($organisationId);
+        self::assertCount(2,$listed);
+        $byKey = array_column($listed,null,'ruleKey');
+        self::assertSame('review_required',$byKey['sans_10400_xa']['status']);
+        self::assertSame('review_required',$byKey['municipal_refuse']['status']);
+        self::assertFalse($byKey['sans_10400_xa']['issueEligible']);
+        self::assertFalse($byKey['municipal_refuse']['issueEligible']);
+        self::assertSame($byKey['sans_10400_xa']['id'],$registry->current($organisationId,'sans_10400_xa')['id']);
+        self::assertSame($byKey['municipal_refuse']['id'],$registry->current($organisationId,'municipal_refuse')['id']);
+
+        $registry->ensureDefaultSeeds($organisationId,$ownerId,'owner');
+        self::assertCount(2,$registry->list($organisationId));
+    }
+
+    public function testDefaultSeedsLeaveAnOrganisationsOwnSourceAlone(): void
+    {
+        [$organisationId,$ownerId] = $this->seedTenant('ownsource');
+        $registry = new ComplianceRuleRegistry($this->pdo);
+        $seed = $registry->ensureImplementationSeed($organisationId,$ownerId,'owner');
+        $own = $registry->createVersion($organisationId,$ownerId,'owner',['ruleKey'=>'sans_10400_xa','version'=>'practice-own-1','sourceReference'=>'Practice copy','effectiveDate'=>'2026-12-01','rules'=>$seed['rules']]);
+        $this->pdo->prepare("DELETE FROM compliance_rule_versions WHERE id=UNHEX(:id)")->execute(['id'=>$seed['id']]);
+
+        $registry->ensureDefaultSeeds($organisationId,$ownerId,'admin');
+
+        $xa = array_values(array_filter($registry->list($organisationId),fn(array $row)=>$row['ruleKey']==='sans_10400_xa'));
+        self::assertCount(1,$xa);
+        self::assertSame($own['id'],$xa[0]['id']);
+    }
+
     private function seedTenant(string $suffix='primary'): array
     {
         $organisationId=Identifier::generate();$ownerId=Identifier::generate();$memberId=Identifier::generate();

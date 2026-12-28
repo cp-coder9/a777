@@ -198,3 +198,11 @@ body.public-proposal .app{--rail:0px;--inspector:0px;grid-template-columns:0 var
 @media(max-width:1050px){.municipal-refinement-dashboard{grid-template-columns:repeat(3,minmax(0,1fr))}.municipal-finding-grid{grid-template-columns:1fr}}
 @media(max-width:760px){.municipal-profile-form .scaffold-grid,.municipal-refinement-dashboard,.municipal-finding-grid{grid-template-columns:1fr}.municipal-refinement-dashboard{grid-template-columns:repeat(2,minmax(0,1fr))}.municipal-profile-form .trust-wide{grid-column:auto}.municipal-finding{display:grid}.municipal-route-actions .btn{flex:1 1 140px}.municipal-pack-history .trust-row{align-items:flex-start}}
 .tool-export-list{display:grid;gap:8px;margin-top:8px}.tool-export-list .trust-row>div{display:grid;gap:2px;min-width:0}.tool-export-list .trust-row small{color:var(--muted);overflow-wrap:anywhere}
+/* Organisation switcher (own organisation + project-team organisations) */
+.organisation-switcher{display:flex;align-items:center;min-width:0;max-width:260px}.organisation-switcher select{height:34px;font-size:12px;max-width:260px;min-width:0;text-overflow:ellipsis}
+.organisation-switcher .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (max-width:720px){.organisation-switcher{max-width:140px}.organisation-switcher select{max-width:140px;font-size:11px}}
+/* Pending project-team invitations strip */
+.invitation-banner{display:flex;flex-direction:column;gap:6px;padding:10px 14px;margin:0 0 14px;border-radius:12px;border:1px solid #cfe3e0;background:#eef6f5}
+.invitation-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px}.invitation-row span{flex:1 1 260px;min-width:0}
+.invitation-row.accepted{color:#245}

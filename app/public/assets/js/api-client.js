@@ -11,7 +11,7 @@
   function preferActive(identity) {
     const id = store()?.getItem(ACTIVE_ORG_KEY);
     if (!id || !identity || !Array.isArray(identity.memberships)) return identity;
-    const index = identity.memberships.findIndex(m => m && m.organisationId === id);
+    const index = identity.memberships.findIndex(m => m && String(m.organisationId).toUpperCase() === String(id).toUpperCase());
     if (index <= 0) return identity;
     const memberships = identity.memberships.slice();
     memberships.unshift(memberships.splice(index, 1)[0]);

@@ -91,11 +91,15 @@ def load():
     return tools, place, stages, notes
 
 
+SHELL_ONLY_PLACEMENTS = {'ops_register'}
+
+
 def validate(tools, place, stages) -> bool:
     ids = list(tools)
     if len(set(ids)) != len(ids):
         raise ValueError("duplicate tool ids in registry")
-    unexpected = set(place) - set(tools)
+    # ops_register is a shell-only operational register view (shell.js), placed in route-placement but not a registry tool.
+    unexpected = set(place) - set(tools) - SHELL_ONLY_PLACEMENTS
     if unexpected:
         raise ValueError(f'Unexpected route placement ids: {sorted(unexpected)}')
     known = set(STATUS)

@@ -1045,7 +1045,7 @@ Native IFC geometry interpretation is unavailable.</textarea></label></div><div 
   }
 
   window.refreshProjectTeam=hydrateTeamWorkspace;
-  window.acceptProjectTeamInvitation=async function(id){try{await api.post(`/team-invitations/${encodeURIComponent(id)}/accept`);showToast('Project team invitation accepted.');await hydrateTeamWorkspace();}catch(error){showToast(error.message)}};
+  window.acceptProjectTeamInvitation=async function(id){try{await api.post(`/team-invitations/${encodeURIComponent(id)}/accept`);showToast('Project team invitation accepted.');await hydrateTeamWorkspace();refreshInvitationBanner();}catch(error){showToast(error.message)}};
   window.removeProjectTeamMember=async function(id){const reason=prompt('Reason for ending this project assignment?');if(!reason?.trim())return;const projectId=window.__ARCHITEX_SHELL_STATE__?.selectedProjectId;try{await api.request('DELETE',`/projects/${encodeURIComponent(projectId)}/team/${encodeURIComponent(id)}`,{reason:reason.trim()});showToast('Project team assignment ended; history preserved.');await hydrateTeamWorkspace();}catch(error){showToast(error.message)}};
 
   const originalRenderAll = window.renderAll;
@@ -1227,7 +1227,10 @@ Native IFC geometry interpretation is unavailable.</textarea></label></div><div 
     // No projects in the active organisation, but the user is on a project team elsewhere (a subcontractor with no
     // own projects): open that organisation's workspace instead of an empty state that hides the shared project.
     // An owner or admin who explicitly chose their own organisation stays in it, so its owner-only tools stay reachable.
-    if (!projects.length && sharedProjects.length && !(['owner','admin'].includes(membership.role) && localStorage.getItem('architex.activeOrganisationId') === membership.organisationId) && window.ArchitexApi.setActiveOrganisation?.(sharedProjects[0].organisationId, sharedProjects[0].id)) { location.reload(); return; }
+    // Only a user with no organisation of their own (no owner/admin membership anywhere) and no explicit choice is moved;
+    // everyone else stays in their own organisation and switches with the organisation switcher in the top bar.
+    const ownsAnOrganisation = (session.memberships || []).some(item => ['owner','admin'].includes(item?.role));
+    if (!projects.length && sharedProjects.length && !ownsAnOrganisation && !localStorage.getItem('architex.activeOrganisationId') && window.ArchitexApi.setActiveOrganisation?.(sharedProjects[0].organisationId, sharedProjects[0].id)) { location.reload(); return; }
     const preferred = window.ArchitexApi.preferredProject?.();
     const first = projects.find(item => item.id === preferred) || projects[0];
     window.__ARCHITEX_SHELL_STATE__ = Object.freeze({ session, projects:Object.freeze(projects), sharedProjects:Object.freeze(sharedProjects), inbox:Object.freeze(inbox), tools:window.ArchitexToolRegistry.reconcile(TOOLS, tools), selectedProjectId:first?.id || null });
@@ -1284,6 +1287,77 @@ Native IFC geometry interpretation is unavailable.</textarea></label></div><div 
       renderAll();
     }, { once:true });
   }
+  // Organisation switcher: the user's own organisation and every project-team organisation they joined. The active
+  // one is memberships[0]; choosing another stores it and reloads, so every module re-reads its scope from the server.
+  function organisationLabel(member, index) {
+    const name = member.organisationName || `Organisation ${member.organisationId.slice(0, 6)}`;
+    return `${name} · ${['owner','admin'].includes(member.role) ? 'your organisation' : 'project team'}`;
+  }
+  function syncOrganisationSwitcher(session) {
+    const memberships = (session?.memberships || []).filter(item => item?.organisationId);
+    const topbar = document.querySelector('.topbar');
+    let wrap = document.getElementById('organisationSwitcher');
+    if (!topbar || memberships.length < 2) { wrap?.remove(); return; }
+    if (!wrap) {
+      wrap = document.createElement('label');
+      wrap.id = 'organisationSwitcher'; wrap.className = 'organisation-switcher';
+      wrap.innerHTML = '<span class="sr-only">Organisation</span><select id="organisationSwitcherSelect" class="form-select" name="activeOrganisationId" aria-label="Switch organisation"></select>';
+      const anchor = document.getElementById('scopePill');
+      if (anchor) topbar.insertBefore(wrap, anchor); else topbar.append(wrap);
+    }
+    const select = wrap.querySelector('select');
+    const active = memberships[0].organisationId;
+    const key = memberships.map(item => item.organisationId).join(',');
+    if (select.dataset.key !== key) {
+      select.replaceChildren(...memberships.map((member, index) => Object.assign(document.createElement('option'), { value:member.organisationId, textContent:organisationLabel(member, index) })));
+      select.dataset.key = key;
+    }
+    select.value = active;
+    select.onchange = () => {
+      if (!select.value || select.value === active) return;
+      window.ArchitexApi.setActiveOrganisation?.(select.value, null);
+      location.reload();
+    };
+  }
+  window.ArchitexOrganisationSwitcher = { sync: syncOrganisationSwitcher };
+  // Bug 2 (role@1 run): invited users had no on-screen way to accept. Every screen now shows a strip under the top bar
+  // listing pending project-team invitations with Accept, and after accepting, Open project switches into that
+  // organisation and project. The Project team page keeps its own Incoming invitations list as well.
+  let invitationBannerBusy = false;
+  async function refreshInvitationBanner() {
+    if (invitationBannerBusy) return;
+    invitationBannerBusy = true;
+    try { renderInvitationBanner(await api.get('/team-invitations'), []); }
+    catch (error) { document.getElementById('invitationBanner')?.remove(); }
+    finally { invitationBannerBusy = false; }
+  }
+  function renderInvitationBanner(pending, accepted) {
+    const topbar = document.querySelector('.topbar');
+    let strip = document.getElementById('invitationBanner');
+    const items = Array.isArray(pending) ? pending : [];
+    const done = Array.isArray(accepted) ? accepted : [];
+    if (!topbar || (!items.length && !done.length)) { strip?.remove(); return; }
+    if (!strip) { strip = document.createElement('section'); strip.id = 'invitationBanner'; strip.className = 'invitation-banner'; strip.setAttribute('aria-label', 'Project invitations'); }
+    const host = document.getElementById('main'); if (host && strip.parentElement !== host) host.prepend(strip); else if (!host && !strip.parentElement) topbar.insertAdjacentElement('afterend', strip);
+    strip.innerHTML = items.map(item => `<div class="invitation-row" data-invitation="${escapeHtml(item.id)}"><span><b>${escapeHtml(item.inviterEmail)}</b> invited you to <b>${escapeHtml(item.projectName)}</b> (${escapeHtml(item.organisationName)}) as ${escapeHtml(item.roleLabel)}.</span><button class="btn dark" type="button" data-accept-invitation="${escapeHtml(item.id)}">Accept invitation</button></div>`).join('')
+      + done.map(item => `<div class="invitation-row accepted" data-accepted="${escapeHtml(item.id)}"><span>You joined <b>${escapeHtml(item.projectName)}</b>. Your own organisation stays your default; switch any time from the organisation menu.</span><button class="btn" type="button" data-open-invited-project="${escapeHtml(item.id)}">Open project</button><button class="btn ghost" type="button" data-dismiss-invitation="${escapeHtml(item.id)}" aria-label="Dismiss">Dismiss</button></div>`).join('');
+    strip.querySelectorAll('[data-accept-invitation]').forEach(button => button.onclick = async () => {
+      const item = items.find(entry => entry.id === button.dataset.acceptInvitation); if (!item) return;
+      button.disabled = true; button.textContent = 'Accepting…';
+      try {
+        await api.post(`/team-invitations/${encodeURIComponent(item.id)}/accept`);
+        showToast(`Invitation to ${item.projectName} accepted.`);
+        renderInvitationBanner(items.filter(entry => entry.id !== item.id), [...done, item]);
+      } catch (error) { button.disabled = false; button.textContent = 'Accept invitation'; showToast(error.message); }
+    });
+    strip.querySelectorAll('[data-open-invited-project]').forEach(button => button.onclick = () => {
+      const item = done.find(entry => entry.id === button.dataset.openInvitedProject); if (!item) return;
+      window.ArchitexApi.setActiveOrganisation?.(String(item.organisationId).toUpperCase(), item.projectId);
+      location.reload();
+    });
+    strip.querySelectorAll('[data-dismiss-invitation]').forEach(button => button.onclick = () => renderInvitationBanner(items, done.filter(entry => entry.id !== button.dataset.dismissInvitation)));
+  }
+  window.ArchitexInvitationBanner = { refresh: refreshInvitationBanner, render: renderInvitationBanner };
   function markPrototypeSurfaces(inbox) {
     if (['practice', 'meetings'].includes(state.tool)) return;
     document.querySelectorAll('.datum-card').forEach(card => {
@@ -1380,6 +1454,8 @@ Native IFC geometry interpretation is unavailable.</textarea></label></div><div 
       const shell = window.__ARCHITEX_SHELL_STATE__;
       if (!shell?.session) return;
       enforceProductionControls(shell.session);
+      syncOrganisationSwitcher(shell.session);
+      refreshInvitationBanner();
       if (shell.projects.length) {
         syncProjectSelector(shell.projects, shell.session, shell.inbox);
         markPrototypeSurfaces(shell.inbox);
