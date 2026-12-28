@@ -37,10 +37,19 @@ final readonly class InboxService
     {
         $limit = max(1, min(100, $limit));
         $audience = InboxRecipients::predicate();
-        $statement = $this->pdo->prepare("SELECT LOWER(HEX(i.id)) id,LOWER(HEX(i.project_id)) projectId,i.event_type eventType,i.title,i.detail,i.priority,i.status,i.payload,DATE_FORMAT(i.created_at,'%Y-%m-%dT%H:%i:%s.%fZ') createdAt FROM inbox_items i JOIN organisation_memberships m ON {$audience} WHERE i.organisation_id=UNHEX(:organisation_id) AND m.user_id=UNHEX(:user_id) ORDER BY i.created_at DESC,i.id DESC LIMIT {$limit}");
+        $statement = $this->pdo->prepare("SELECT LOWER(HEX(i.id)) id,LOWER(HEX(i.project_id)) projectId,i.event_type eventType,i.title,i.detail,i.priority,i.status,i.payload,DATE_FORMAT(i.created_at,'%Y-%m-%dT%H:%i:%s.%fZ') createdAt,LOWER(HEX(i.assigned_user_id)) assignedUserId,i.assigned_role,m.role memberRole FROM inbox_items i JOIN organisation_memberships m ON {$audience} WHERE i.organisation_id=UNHEX(:organisation_id) AND m.user_id=UNHEX(:user_id) ORDER BY i.created_at DESC,i.id DESC LIMIT 500");
         $statement->execute(['organisation_id'=>$organisationId,'user_id'=>$userId]);
         $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
-        foreach ($rows as &$row) $row['payload'] = json_decode((string)$row['payload'], true, flags: JSON_THROW_ON_ERROR);
-        return $rows;
+        // Role filter: each user sees the items for their own role on the item's project (ActionCentreAudience).
+        $filter = new ActionCentreAudience($this->pdo);
+        $out = [];
+        foreach ($rows as $row) {
+            $row['payload'] = json_decode((string)$row['payload'], true, flags: JSON_THROW_ON_ERROR);
+            if (!$filter->canSeeInboxRow($row, $organisationId, $userId, (string)$row['memberRole'])) continue;
+            unset($row['assignedUserId'], $row['assigned_role'], $row['memberRole']);
+            $out[] = $row;
+            if (count($out) >= $limit) break;
+        }
+        return $out;
     }
 }
