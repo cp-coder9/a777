@@ -80,6 +80,7 @@ final class ActionCentreAudienceTest extends TestCase
         $row = fn(string $type, array $payload = [], string $role = 'member') => ['assigned_role' => $role, 'event_type' => $type, 'projectId' => $p, 'payload' => $payload];
         self::assertTrue($a->canSeeInboxRow($row('site_execution.rfi_response_required', ['rfiId' => $this->id(50)]), $o, $lead, 'owner'));
         self::assertTrue($a->canSeeInboxRow($row('site_execution.snag_reinspection_required'), $o, $lead, 'owner'));
+        self::assertFalse($a->canSeeInboxRow($row('site_execution.snag_allocation_required', ['sourceId' => $this->id(51)]), $o, $lead, 'owner'), 'snag allocation is the site team\'s');
         self::assertTrue($a->canSeeInboxRow($row('practice.task_assigned', ['assignedUserId' => $lead]), $o, $lead, 'owner'));
         self::assertFalse($a->canSeeInboxRow($row('supplier_procurement.supplier_rfq_issued'), $o, $lead, 'owner'), 'RFQ is the supplier side');
         self::assertFalse($a->canSeeInboxRow($row('document_transmittal_issued', [], 'client'), $o, $lead, 'owner'));

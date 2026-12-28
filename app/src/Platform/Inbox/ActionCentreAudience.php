@@ -22,6 +22,8 @@ final class ActionCentreAudience
     private const ORG_ADMIN = '@org_admin';
     private const DESIGN = ['architect', 'bep', 'engineer', self::LEAD];
     private const SITE = ['contractor', 'site_manager', 'cpm', self::LEAD];
+    /** Snags are allocated and closed out by the site team; the lead comes back in at reinspection. */
+    private const SNAG = ['contractor', 'site_manager', 'cpm'];
     private const ALIASES = [
         'main_contractor' => 'contractor', 'structural_engineer' => 'engineer', 'civil_engineer' => 'engineer',
         'electrical_engineer' => 'engineer', 'mechanical_engineer' => 'engineer', 'lead_professional' => self::LEAD,
@@ -81,7 +83,7 @@ final class ActionCentreAudience
         $module = strtolower($module); $type = strtolower($type);
         return match (true) {
             str_contains($type, 'snag_reinspection') => [self::LEAD, 'cpm', 'site_manager'],
-            str_contains($type, 'snag') => [...self::SITE, 'subcontractor'],
+            str_contains($type, 'snag') => [...self::SNAG, 'subcontractor'],
             $type === 'rfi' || str_contains($type, 'rfi_') => self::DESIGN,
             str_contains($module, 'site') => [...self::SITE, 'subcontractor', 'health_safety'],
             str_contains($module, 'supplier') || str_contains($module, 'procurement') => ['supplier', 'contractor', 'quantity_surveyor', self::ORG_ADMIN],
@@ -112,7 +114,7 @@ final class ActionCentreAudience
         }
         if ($event === 'site_execution.snag_allocation_required') {
             $party = strtolower((string)$this->snagParty($organisationId, $this->hex($payload['sourceId'] ?? $payload['snagId'] ?? null)));
-            return ['roles' => str_contains($party, 'subcontractor') ? [...self::SITE, 'subcontractor'] : self::SITE];
+            return ['roles' => str_contains($party, 'subcontractor') ? [...self::SNAG, 'subcontractor'] : self::SNAG];
         }
         if ($event === 'site_execution.snag_reinspection_required') return ['roles' => [self::LEAD, 'cpm', 'site_manager']];
         if ($event === 'document_transmittal_issued' && $assignedRole !== null) {
