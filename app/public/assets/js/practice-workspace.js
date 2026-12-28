@@ -57,7 +57,7 @@
     else {
       const w = workspace, m = project(w,options);
       const dateTime = value => {const date=instant(value);return date ? new Intl.DateTimeFormat('en-ZA',{timeZone:m.timeZone,dateStyle:'medium',timeStyle:'short'}).format(date) : 'No valid due date';};
-      const taskCard = task => `<article class="practice-record"><h4>${esc(task.title)}</h4><p>${esc(label(task.status))} · ${esc(label(task.priority))}${m.overdue.includes(task)?' · <strong>Overdue</strong>':''}</p><p>Due ${esc(dateTime(task.dueAt))}</p><small>Assignee ${esc(task.assignedUserId || 'Not recorded')} · SLA ${esc(task.slaHours ?? 'Not recorded')} hours</small></article>`;
+      const taskCard = task => `<article class="practice-record"><h4>${esc(task.title)}</h4><p>${esc(label(task.status))} · ${esc(label(task.priority))}${m.overdue.includes(task)?' · <strong>Overdue</strong>':''}</p><p>Due ${esc(dateTime(task.dueAt))}</p><small>Assignee ${esc(task.assigneeLabel || task.assignedUserId || 'Not recorded')} · SLA ${esc(task.slaHours ?? 'Not recorded')} hours</small></article>`;
       const taskList = tasks => tasks.length ? tasks.map(taskCard).join('') : notice('No tasks in this view.');
       const cards = items => `<div class="practice-metrics">${items.map(([name,value])=>`<article><span>${esc(name)}</span><strong>${esc(value)}</strong></article>`).join('')}</div>`;
       const table = (headers,rows) => rows.length ? `<div class="practice-table-scroll"><table><thead><tr>${headers.map(h=>`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : notice('No records in this view yet.');
