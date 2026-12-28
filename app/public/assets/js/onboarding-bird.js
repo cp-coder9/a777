@@ -7,7 +7,7 @@
   const VERSION = 1;
   const KEY_PREFIX = 'architex.onboarding.v' + VERSION + '.';
   const PENDING_KEY = KEY_PREFIX + 'pending';
-  const PENDING_MAX_AGE_MS = 30 * 60 * 1000;
+  const PENDING_MAX_AGE_MS = 3 * 60 * 60 * 1000;
   const BIRD_SRC = '/assets/img/onboarding-bird.png';
 
   // Each stage points at a toolbox tool (tool) or a dashboard workspace (ws) that the role has.
@@ -190,7 +190,23 @@
 
   function isActive(s) { return !!s && !s.dismissed && !s.closed; }
 
-  const api = { VERSION, KEY_PREFIX, PENDING_KEY, ROLE_TOURS, tourFor, reduce, freshState, isActive, roleLabel };
+  // What the bird does on a tool page opened from the walkthrough. 'run': point at the tool's run button.
+  // 'next': the tool was run, so offer the next step. 'quiet': the user put the bird away; only the corner button shows.
+  function toolboxMode(pending) {
+    if (!pending) return 'none';
+    if (pending.submittedAt && !pending.quiet) return 'next';
+    if (pending.quiet) return 'quiet';
+    return 'run';
+  }
+
+  function toolboxNextView(pending) {
+    const kicker = 'Step ' + pending.step + ' of ' + pending.total + ' done \u00b7 ' + pending.role;
+    if (pending.last || pending.step >= pending.total) return { kicker, title: 'That was your last step', text: 'Your result is on this page. Go back to the Command Centre to finish the walkthrough.', button: 'Finish' };
+    const nextTitle = pending.nextTitle ? String(pending.nextTitle) : 'the next step';
+    return { kicker, title: 'Done. Next: ' + nextTitle, text: 'Your result is on this page. When you\'re ready, I\'ll take you back to the Command Centre for step ' + (pending.step + 1) + ' of ' + pending.total + '.', button: 'Next step' };
+  }
+
+  const api = { VERSION, KEY_PREFIX, PENDING_KEY, ROLE_TOURS, tourFor, reduce, freshState, isActive, roleLabel, toolboxMode, toolboxNextView };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (!global || !global.document || global.ArchitexBird) return;
 
@@ -584,7 +600,7 @@
     const total = tour.stages.length;
     const index = shellState.stage;
     dispatch({ type: 'stage-opened' }, total);
-    if (stage.tool && currentStageEl.tagName === 'A') writeJSON(PENDING_KEY, { uid: shellUid, tool: stage.tool, title: stage.title, role: tour.label, step: index + 1, total, last: index + 1 >= total, at: Date.now() });
+    if (stage.tool && currentStageEl.tagName === 'A') writeJSON(PENDING_KEY, { uid: shellUid, tool: stage.tool, title: stage.title, nextTitle: tour.stages[index + 1] ? tour.stages[index + 1].title : null, role: tour.label, step: index + 1, total, last: index + 1 >= total, at: Date.now() });
     currentStageEl = null;
   }
 
@@ -596,25 +612,52 @@
   }
 
   // -------------------------------------------------- standalone toolbox page
+  function goHome() { global.location.href = '/'; }
+
   function toolboxTick() {
     const pending = readJSON(PENDING_KEY);
     if (!pending || !pending.at || Date.now() - pending.at > PENDING_MAX_AGE_MS) { if (pending) writeJSON(PENDING_KEY, null); hideGuide(); return false; }
+    const mode = toolboxMode(pending);
+    const kickerBase = 'Step ' + pending.step + ' of ' + pending.total + ' \u00b7 ' + pending.role;
+    const update = patch => { writeJSON(PENDING_KEY, Object.assign({}, readJSON(PENDING_KEY) || pending, patch)); lastBubbleKey = ''; };
+    // Leaving the tool to carry on: the shell already moved the tour to the next step when the tool was opened.
+    const next = () => { writeJSON(PENDING_KEY, null); hideGuide(); goHome(); };
+    // The user wants to work on: put the bird away, but keep a button in the corner that takes them to the next step.
+    const quiet = () => update({ quiet: true });
     const scope = doc.querySelector('main') || doc.body;
     const submit = Array.from(scope.querySelectorAll('form button:not([type=button]):not([type=reset]), form input[type=submit]')).find(visible);
+    // Watch every form on the tool page: some tools have a setup form above the one that runs them (the fee calculator).
+    // The run is remembered in storage, so the next-step hint also shows when the tool reloads the page to show its result,
+    // and also when the user had put the bird away before running the tool.
+    scope.querySelectorAll('form').forEach(form => {
+      if (form.dataset.axbBound) return;
+      form.dataset.axbBound = '1';
+      form.addEventListener('submit', () => update({ submittedAt: Date.now(), quiet: false }), true);
+    });
+    if (mode === 'quiet') {
+      showLauncher(next);
+      launcher.title = pending.last ? 'Finish the walkthrough' : 'Continue the walkthrough: step ' + (pending.step + 1) + ' of ' + pending.total;
+      launcher.setAttribute('aria-label', launcher.title);
+      return true;
+    }
+    if (mode === 'next') {
+      // The tool has been run. Keep the bird on the page and hand the user on to the next step instead of vanishing.
+      const target = submit || Array.from(scope.querySelectorAll('h1,h2')).find(visible);
+      if (!target) return true;
+      const view = toolboxNextView(pending);
+      show({ key: 'toolbox-next-' + pending.tool, target, kicker: view.kicker, title: view.title, text: view.text, actions: [{ id: 'stay', label: 'Stay on this tool', run: quiet }, { id: 'next', label: view.button, primary: true, run: next }], dots: { total: pending.total, done: pending.step } });
+      return true;
+    }
     if (!submit) {
       // No form on this tool page (yet): after a few seconds point at the page heading instead of waiting forever.
       toolboxWaits += 1;
       const heading = toolboxWaits > 12 && Array.from(scope.querySelectorAll('h1,h2')).find(visible);
       if (!heading) return true;
-      const finish = () => { writeJSON(PENDING_KEY, null); hideGuide(); };
-      show({ key: 'toolbox-heading-' + pending.tool, target: heading, kicker: 'Step ' + pending.step + ' of ' + pending.total + ' \u00b7 ' + pending.role, title: pending.title, text: 'This is the tool. Work through it, then head back to the Command Centre for the next step.', actions: [{ id: 'back', label: 'Back to Command Centre', run: () => { finish(); global.location.href = '/'; } }, { id: 'got-it', label: 'Got it', primary: true, run: finish }], dots: { total: pending.total, done: pending.step - 1 } });
+      show({ key: 'toolbox-heading-' + pending.tool, target: heading, kicker: kickerBase, title: pending.title, text: 'This is the tool. Work through it, then go on to the next step.', actions: [{ id: 'got-it', label: 'Got it', run: quiet }, { id: 'next', label: pending.last ? 'Finish' : 'Next step', primary: true, run: next }], dots: { total: pending.total, done: pending.step - 1 } });
       return true;
     }
-    const form = submit.form;
-    if (form && !form.dataset.axbBound) { form.dataset.axbBound = '1'; form.addEventListener('submit', () => { writeJSON(PENDING_KEY, null); global.setTimeout(hideGuide, 300); }, true); }
     const label = (submit.textContent || submit.value || 'the button').trim().slice(0, 30);
-    const finish = () => { writeJSON(PENDING_KEY, null); hideGuide(); };
-    show({ key: 'toolbox-' + pending.tool, target: submit, scroll: true, kicker: 'Step ' + pending.step + ' of ' + pending.total + ' · ' + pending.role, title: pending.title, text: 'Fill in your inputs, then press "' + label + '". ' + (pending.last ? 'That\'s the last step of your workflow.' : 'Head back to the Command Centre afterwards for the next step.'), actions: [{ id: 'back', label: 'Back to Command Centre', run: () => { finish(); global.location.href = '/'; } }, { id: 'got-it', label: 'Got it', primary: true, run: finish }], dots: { total: pending.total, done: pending.step - 1 } });
+    show({ key: 'toolbox-' + pending.tool, target: submit, scroll: true, kicker: kickerBase, title: pending.title, text: 'Fill in your inputs, then press "' + label + '". I\'ll show you the next step after that.', actions: [{ id: 'got-it', label: 'Got it', run: quiet }, { id: 'next', label: pending.last ? 'Finish' : 'Skip to next step', run: next }], dots: { total: pending.total, done: pending.step - 1 } });
     return true;
   }
 

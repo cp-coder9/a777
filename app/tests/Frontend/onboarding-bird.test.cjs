@@ -92,3 +92,21 @@ test('a server refusal to create a project is remembered and sends the guide bac
   assert.match(src, /cannot create projects/i, 'the guide reads the server refusal from the project form');
   assert.match(src, /Only the organisation\\'s own staff can start new projects here/);
 });
+
+test('on a tool page the bird hands the user on to the next step after the tool is run, instead of vanishing', () => {
+  const base = { tool: 'technical_brief', title: 'Run a technical brief', nextTitle: 'Check fire compliance', role: 'Architect', step: 3, total: 6, last: false, at: Date.now() };
+  assert.equal(bird.toolboxMode(base), 'run');
+  assert.equal(bird.toolboxMode(Object.assign({}, base, { submittedAt: Date.now() })), 'next', 'a run tool offers the next step');
+  assert.equal(bird.toolboxMode(Object.assign({}, base, { quiet: true })), 'quiet', 'Got it parks the bird in the corner, it does not end the tour');
+  assert.equal(bird.toolboxMode(Object.assign({}, base, { quiet: true, submittedAt: Date.now() })), 'quiet');
+  const view = bird.toolboxNextView(base);
+  assert.match(view.title, /Next: Check fire compliance/);
+  assert.match(view.text, /step 4 of 6/);
+  assert.equal(view.button, 'Next step');
+  const last = bird.toolboxNextView(Object.assign({}, base, { step: 6, last: true }));
+  assert.equal(last.button, 'Finish');
+  const src = fs.readFileSync(path.join(root, 'public/assets/js/onboarding-bird.js'), 'utf8');
+  assert.doesNotMatch(src, /addEventListener\('submit', \(\) => writeJSON\(PENDING_KEY, null\)/, 'running the tool must not end the walkthrough');
+  assert.match(src, /nextTitle: tour\.stages\[index \+ 1\]/);
+  assert.match(src, /scope\.querySelectorAll\('form'\)\.forEach/, 'every form on the tool page counts as running it, not only the first');
+});
