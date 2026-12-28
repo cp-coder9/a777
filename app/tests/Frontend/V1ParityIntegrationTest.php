@@ -12,7 +12,7 @@ final class V1ParityIntegrationTest extends TestCase
     {
         $public = dirname(__DIR__, 2) . '/public';
         $app = (string) file_get_contents($public . '/app.php');
-        $shellOffset = strpos($app, 'src="/assets/js/shell.js"');
+        $shellOffset = strpos($app, 'src="/assets/js/shell.js'); // allows a ?v= cache-busting query
         self::assertNotFalse($shellOffset);
         foreach (['meetings-workspace', 'practice-workspace', 'workspace-scope'] as $module) {
             $script = 'src="/assets/js/' . $module . '.js"';
