@@ -32,7 +32,7 @@ test('unknown memberships and inherited profile names fail closed',()=>{
 });
 test('dashboard stylesheet follows the expressive base and three family styles',()=>{
  const view=fs.readFileSync(path.join(root,'app/views/v1-clone.php'),'utf8');
- const styles=[...view.matchAll(/<link[^>]+href="([^"]+\.css)"/g)].map(m=>m[1]);
+ const styles=[...view.matchAll(/<link[^>]+href="([^"?]+\.css)(?:\?[^"]*)?"/g)].map(m=>m[1]);
  assert.deepEqual(styles.slice(-5),['material3-expressive','material3-project-workspaces','material3-technical-workspaces','material3-commercial-workspaces','material3-role-dashboards'].map(n=>`/assets/v1-clone/css/${n}.css`));
 });
 test('pending project selection cannot report into changed membership scope',async()=>{

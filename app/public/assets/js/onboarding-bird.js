@@ -194,6 +194,7 @@
   // 'next': the tool was run, so offer the next step. 'quiet': the user put the bird away; only the corner button shows.
   function toolboxMode(pending) {
     if (!pending) return 'none';
+    if (pending.submittedAt && pending.failed && !pending.quiet) return 'failed';
     if (pending.submittedAt && !pending.quiet) return 'next';
     if (pending.quiet) return 'quiet';
     return 'run';
@@ -481,7 +482,22 @@
 
   let currentStageEl = null, currentTour = null;
 
+  // Mark the icon-led workflow row on the Command Centre with the guide's progress (done / now), so the row and the bird agree.
+  function syncIconFlow() {
+    const row = doc.querySelector('.icf-steps'); if (!row) return;
+    const items = row.querySelectorAll('.icf-step'); if (!items.length) return;
+    const st = shellState; const total = items.length;
+    const done = !st ? -1 : st.phase === 'done' ? total : st.phase === 'stage' ? Number(st.stage) || 0 : -1;
+    items.forEach((li, i) => {
+      const want = done < 0 ? '' : i < done ? 'done' : i === done ? 'now' : '';
+      if ((li.dataset.state || '') !== want) { if (want) li.dataset.state = want; else delete li.dataset.state; }
+      const n = li.querySelector('.icf-step-n'); const label = want === 'done' ? '\u2713' : String(i + 1);
+      if (n && n.textContent !== label) n.textContent = label;
+    });
+  }
+
   function shellTick() {
+    try { syncIconFlow(); } catch (e) { /* the row is decoration for the guide */ }
     const s = runtimeState();
     if (!s || !s.ready || !s.session || !s.session.userId) { hideGuide(); return; }
     const uid = s.session.userId;
@@ -614,6 +630,29 @@
   // -------------------------------------------------- standalone toolbox page
   function goHome() { global.location.href = '/'; }
 
+  // Watch the tool's own save calls after the user presses its button, so the bird only says "Done" when the server accepted the run.
+  function watchToolRuns() {
+    const base = global.fetch; if (typeof base !== 'function' || base.axbWrapped) return;
+    const wrapped = function (input, init) {
+      const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      const url = String((input && input.url) || input || '');
+      const promise = base.apply(this, arguments);
+      const pending = readJSON(PENDING_KEY);
+      if (method === 'GET' || !/\/api\//.test(url) || !pending || !pending.awaiting) return promise;
+      promise.then(res => {
+        const cur = readJSON(PENDING_KEY); if (!cur || !cur.awaiting) return;
+        if (res.ok) { if (!cur.failed) writeJSON(PENDING_KEY, Object.assign({}, cur, { awaiting: null })); lastBubbleKey = ''; return; }
+        res.clone().json().catch(() => null).then(body => {
+          const err = body && (body.error && (body.error.message || body.error) || body.message);
+          writeJSON(PENDING_KEY, Object.assign({}, readJSON(PENDING_KEY) || cur, { awaiting: null, failed: true, failMsg: typeof err === 'string' ? err : 'The server refused the request (' + res.status + ').' }));
+          lastBubbleKey = '';
+        });
+      }, () => { const cur = readJSON(PENDING_KEY); if (cur) writeJSON(PENDING_KEY, Object.assign({}, cur, { awaiting: null, failed: true, failMsg: 'The request did not reach the server.' })); lastBubbleKey = ''; });
+      return promise;
+    };
+    wrapped.axbWrapped = true; global.fetch = wrapped;
+  }
+
   function toolboxTick() {
     const pending = readJSON(PENDING_KEY);
     if (!pending || !pending.at || Date.now() - pending.at > PENDING_MAX_AGE_MS) { if (pending) writeJSON(PENDING_KEY, null); hideGuide(); return false; }
@@ -625,14 +664,19 @@
     // The user wants to work on: put the bird away, but keep a button in the corner that takes them to the next step.
     const quiet = () => update({ quiet: true });
     const scope = doc.querySelector('main') || doc.body;
-    const submit = Array.from(scope.querySelectorAll('form button:not([type=button]):not([type=reset]), form input[type=submit]')).find(visible);
+    // Pages that hold several tools (the XA compliance page) point at the form of the tool this step is about.
+    const TOOL_FORMS = { sans_forms_checklist_builder: '#complianceFormsForm', fenestration_xa_calculator: '#complianceFenestrationForm', r_value_thermal_calculator: '#complianceThermalForm', drawing_compliance_precheck: '#complianceDrawingForm' };
+    const toolForm = pending && TOOL_FORMS[pending.tool] ? scope.querySelector(TOOL_FORMS[pending.tool]) : null;
+    if (toolForm && visible(toolForm) && !toolForm.dataset.axbScrolled && !pending.submittedAt) { toolForm.dataset.axbScrolled = '1'; try { toolForm.scrollIntoView({ block: 'start' }); } catch (e) { /* older browsers */ } }
+    const submitSel = 'button:not([type=button]):not([type=reset]), input[type=submit]';
+    const submit = (toolForm && Array.from(toolForm.querySelectorAll(submitSel)).find(visible)) || Array.from(scope.querySelectorAll('form button:not([type=button]):not([type=reset]), form input[type=submit]')).find(visible);
     // Watch every form on the tool page: some tools have a setup form above the one that runs them (the fee calculator).
     // The run is remembered in storage, so the next-step hint also shows when the tool reloads the page to show its result,
     // and also when the user had put the bird away before running the tool.
     scope.querySelectorAll('form').forEach(form => {
       if (form.dataset.axbBound) return;
       form.dataset.axbBound = '1';
-      form.addEventListener('submit', () => update({ submittedAt: Date.now(), quiet: false }), true);
+      form.addEventListener('submit', () => update({ submittedAt: Date.now(), awaiting: Date.now(), failed: false, failMsg: null, quiet: false }), true);
     });
     if (mode === 'quiet') {
       showLauncher(next);
@@ -640,6 +684,15 @@
       launcher.setAttribute('aria-label', launcher.title);
       return true;
     }
+    if (mode === 'failed') {
+      // The server refused the run: say so and keep the user on this step instead of calling it done.
+      const target = submit || Array.from(scope.querySelectorAll('h1,h2')).find(visible);
+      if (!target) return true;
+      const why = pending.failMsg ? String(pending.failMsg).slice(0, 180) : 'The tool did not save your inputs.';
+      show({ key: 'toolbox-failed-' + pending.tool + '-' + pending.submittedAt, target, scroll: true, kicker: kickerBase, title: 'That did not save', text: why + ' Fix the inputs and press the button again.', actions: [{ id: 'got-it', label: 'Got it', run: quiet }, { id: 'next', label: pending.last ? 'Finish anyway' : 'Skip this step', run: next }], dots: { total: pending.total, done: pending.step - 1 } });
+      return true;
+    }
+    if (mode === 'next' && pending.awaiting && Date.now() - pending.awaiting < 15000) return true;
     if (mode === 'next') {
       // The tool has been run. Keep the bird on the page and hand the user on to the next step instead of vanishing.
       const target = submit || Array.from(scope.querySelectorAll('h1,h2')).find(visible);
@@ -675,6 +728,7 @@
     if (localHost && !forced) return;
     if (isToolbox) {
       if (!readJSON(PENDING_KEY)) return;
+      watchToolRuns();
       timer = global.setInterval(() => { if (toolboxTick() === false) { global.clearInterval(timer); } }, 500);
       return;
     }

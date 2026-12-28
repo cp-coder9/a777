@@ -1,0 +1,8 @@
+/* Organisation switcher + pending project invitations (main workspace) */
+.organisation-switcher{display:flex;align-items:center;min-width:0;max-width:260px}
+.organisation-switcher select{height:34px;font-size:12px;max-width:260px;min-width:0;border:1px solid #cfdad8;border-radius:10px;padding:0 8px;background:#fff;text-overflow:ellipsis}
+.organisation-switcher .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (max-width:720px){.organisation-switcher{max-width:140px}.organisation-switcher select{max-width:140px;font-size:11px}}
+.invitation-banner{display:flex;flex-direction:column;gap:6px;padding:10px 14px;margin:0 0 14px;border-radius:12px;border:1px solid #cfe3e0;background:#eef6f5}
+.invitation-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px}.invitation-row span{flex:1 1 260px;min-width:0}
+.org-switcher-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#123;color:#fff;padding:10px 16px;border-radius:10px;z-index:9999;font-size:13px}

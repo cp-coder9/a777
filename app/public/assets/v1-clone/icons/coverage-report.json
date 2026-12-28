@@ -1529,6 +1529,7 @@
     "modules/meetings.js",
     "modules/models.js",
     "modules/municipal.js",
+    "modules/org-switcher.js",
     "modules/permission-controls.js",
     "modules/practice.js",
     "modules/procurement.js",

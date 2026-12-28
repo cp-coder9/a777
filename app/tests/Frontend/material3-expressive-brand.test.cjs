@@ -24,5 +24,5 @@ if(require.main===module)test('computed semantic aliases preserve the exact bran
  for(const [key,value]of Object.entries(palette))assert.equal(await page.evaluate(k=>getComputedStyle(document.documentElement).getPropertyValue('--md-'+k).trim(),key),value);
  assert.match(await page.locator('body').evaluate(e=>getComputedStyle(e).fontFamily),/^Inter, ui-sans-serif, system-ui/);
  assert.equal(crypto.createHash('sha256').update(await page.locator('.logo-btn img').getAttribute('src')).digest('hex'),crypto.createHash('sha256').update(baseline).digest('hex'));
- assert.deepEqual(await page.locator('link[rel="stylesheet"]').evaluateAll(links=>links.slice(-5).map(e=>e.getAttribute('href'))),['material3-expressive','material3-project-workspaces','material3-technical-workspaces','material3-commercial-workspaces','material3-role-dashboards'].map(name=>`/assets/v1-clone/css/${name}.css`));assert.deepEqual(errors,[]);
+ assert.deepEqual(await page.locator('link[rel="stylesheet"]').evaluateAll(links=>links.slice(-5).map(e=>String(e.getAttribute('href')).split('?')[0])),['material3-expressive','material3-project-workspaces','material3-technical-workspaces','material3-commercial-workspaces','material3-role-dashboards'].map(name=>`/assets/v1-clone/css/${name}.css`));assert.deepEqual(errors,[]);
 });
